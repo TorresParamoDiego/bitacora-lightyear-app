@@ -53,7 +53,8 @@ class _AnalysisReviewScreenState extends State<AnalysisReviewScreen> {
   }
 
   Future<void> _loadTypeDefaults() async {
-    final loaded = await NotificationScheduleService.instance.loadTypeDefaults();
+    final loaded = await NotificationScheduleService.instance
+        .loadTypeDefaults();
     if (!mounted) return;
     setState(() {
       _typeDefaults = loaded;
@@ -164,17 +165,17 @@ class _AnalysisReviewScreenState extends State<AnalysisReviewScreen> {
   }
 
   bool get _hasRecurringSeries => _items.any(
-        (item) =>
-            RegExp(r'\(\d+/\d+\)$').hasMatch(item.title.trim()) ||
-            item.title.toLowerCase().startsWith('generar más recordatorios:') ||
-            item.description.toLowerCase().contains('ocurrencia '),
-      );
+    (item) =>
+        RegExp(r'\(\d+/\d+\)$').hasMatch(item.title.trim()) ||
+        item.title.toLowerCase().startsWith('generar más recordatorios:') ||
+        item.description.toLowerCase().contains('ocurrencia '),
+  );
 
   bool get _hasInferredOrBroadDate => _items.any(
-        (item) =>
-            item.description.toLowerCase().contains('fecha inferida') ||
-            item.description.toLowerCase().contains('fecha aproximada'),
-      );
+    (item) =>
+        item.description.toLowerCase().contains('fecha inferida') ||
+        item.description.toLowerCase().contains('fecha aproximada'),
+  );
 
   Future<void> _promptSaveConfirmation() async {
     if (_items.isEmpty) {
@@ -498,8 +499,9 @@ class _AnalysisReviewScreenState extends State<AnalysisReviewScreen> {
           status: result['status'],
         );
         if (result['notification_offsets'] is List) {
-          _customOffsetsByIndex[originalIndex] =
-              List<int>.from(result['notification_offsets'] as List);
+          _customOffsetsByIndex[originalIndex] = List<int>.from(
+            result['notification_offsets'] as List,
+          );
         }
       });
     }
@@ -531,8 +533,9 @@ class _AnalysisReviewScreenState extends State<AnalysisReviewScreen> {
           ),
         );
         if (result['notification_offsets'] is List) {
-          _customOffsetsByIndex[newIndex] =
-              List<int>.from(result['notification_offsets'] as List);
+          _customOffsetsByIndex[newIndex] = List<int>.from(
+            result['notification_offsets'] as List,
+          );
         }
       });
     }
@@ -706,11 +709,7 @@ class _AnalysisReviewScreenState extends State<AnalysisReviewScreen> {
                         itemBuilder: (context, index) {
                           final item = _filteredItems[index];
                           final originalIndex = _items.indexOf(item);
-                          return _buildItemCard(
-                            item,
-                            index,
-                            originalIndex,
-                          );
+                          return _buildItemCard(item, index, originalIndex);
                         },
                       ),
               ),
@@ -981,15 +980,19 @@ class _AnalysisReviewScreenState extends State<AnalysisReviewScreen> {
       ),
       child: Row(
         mainAxisSize: MainAxisSize.min,
+        crossAxisAlignment: CrossAxisAlignment.center,
         children: [
           Icon(icon, size: 13, color: color),
           const SizedBox(width: 4),
-          Text(
-            label,
-            style: TextStyle(
-              color: color,
-              fontSize: 11,
-              fontWeight: FontWeight.w600,
+          Flexible(
+            child: Text(
+              label,
+              softWrap: true,
+              style: TextStyle(
+                color: color,
+                fontSize: 11,
+                fontWeight: FontWeight.w600,
+              ),
             ),
           ),
         ],

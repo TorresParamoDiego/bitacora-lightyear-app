@@ -3,7 +3,10 @@
 import datetime
 import logging
 import re
-from typing import Any
+from time import sleep
+from typing import Any, Callable, TypeVar
+
+import httpx
 from fastapi import APIRouter, Depends, HTTPException
 from pydantic import BaseModel, Field
 
@@ -122,6 +125,21 @@ def create_user_activities(
         ) from exc
 
 
+_Result = TypeVar("_Result")
+
+
+def _retry_supabase_read_error(
+    operation: Callable[[], _Result], *, stage: str
+) -> _Result:
+    """Reintenta una vez una escritura repetible si se pierde su respuesta."""
+    try:
+        return operation()
+    except httpx.ReadError:
+        logger.warning("Error de lectura de Supabase en %s. Reintentando una vez.", stage)
+        sleep(0.2)
+        return operation()
+
+
 @router.put("/{item_id}")
 def update_item(
     item_id: str,
@@ -193,12 +211,15 @@ def update_item(
     values["updated_at"] = datetime.datetime.now(datetime.timezone.utc).isoformat()
 
     try:
-        result = (
-            supabase.table("items")
-            .update(values)
-            .eq("id", item_id)
-            .eq("user_id", user_id)
-            .execute()
+        result = _retry_supabase_read_error(
+            lambda: (
+                supabase.table("items")
+                .update(values)
+                .eq("id", item_id)
+                .eq("user_id", user_id)
+                .execute()
+            ),
+            stage="guardar actividad",
         )
         if not result.data:
             raise HTTPException(
@@ -206,18 +227,17 @@ def update_item(
                 detail="No se encontró la actividad o pertenece a otro usuario.",
             )
         updated_row = result.data[0]
-        sync_item_notification_schedules(
-            item_id=item_id,
-            user_id=user_id,
-            item_type=str(updated_row.get("type") or "task"),
-            status=updated_row.get("status"),
-            date_str=updated_row.get("date"),
-            time_str=updated_row.get("time"),
-            custom_offsets=(
-                updated_row.get("notification_offsets")
-                if not offsets_were_provided
-                else custom_offsets
+        _retry_supabase_read_error(
+            lambda: sync_item_notification_schedules(
+                item_id=item_id,
+                user_id=user_id,
+                item_type=str(updated_row.get("type") or "task"),
+                status=updated_row.get("status"),
+                date_str=updated_row.get("date"),
+                time_str=updated_row.get("time"),
+                custom_offsets=updated_row.get("notification_offsets"),
             ),
+            stage="sincronizar avisos",
         )
         return {
             "message": "Actividad actualizada correctamente",
@@ -225,6 +245,15 @@ def update_item(
         }
     except HTTPException:
         raise
+    except httpx.ReadError as exc:
+        logger.warning("No se pudo confirmar la actualización tras el reintento.")
+        raise HTTPException(
+            status_code=503,
+            detail=(
+                "No se pudo confirmar la actualización. "
+                "Recarga la actividad antes de volver a guardar."
+            ),
+        ) from exc
     except Exception as exc:
         logger.exception("Error actualizando actividad")
         raise HTTPException(
