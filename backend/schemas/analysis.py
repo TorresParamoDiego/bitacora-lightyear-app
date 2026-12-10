@@ -83,6 +83,10 @@ class SaveItemsRequest(BaseModel):
         default=None,
         description="Texto transcrito para asociarlo a la grabación original."
     ) # <-- Agrega esta propiedad
+    custom_offsets_by_index: dict[int, list[int]] | None = Field(
+        default=None,
+        description="Anticipaciones por índice de actividad. Una lista vacía desactiva sus avisos.",
+    )
     simulate_error: bool = Field(
         default=False,
         description="Indicador para provocar un error simulado de almacenamiento (pruebas y validación)."

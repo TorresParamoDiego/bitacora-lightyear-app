@@ -1,5 +1,4 @@
 import 'package:flutter/material.dart';
-import '../models/activity_item.dart';
 import '../models/extracted_item.dart';
 import '../models/notification_preferences.dart';
 import '../services/analysis_api_service.dart';
@@ -272,89 +271,6 @@ class _AnalysisReviewScreenState extends State<AnalysisReviewScreen> {
   }
 
   // Vincula cada ítem guardado en la BD con sus `offset_minutes` personalizados o default.
-  Future<void> _syncSavedSchedules() async {
-    final savedItems = await _apiService.getSavedItems();
-    if (savedItems.isEmpty) return;
-
-    final byIndex = <int, List<int>>{};
-    for (var i = 0; i < _items.length && i < savedItems.length; i++) {
-      final custom = _customOffsetsByIndex[i];
-      if (custom != null) {
-        byIndex[i] = custom;
-      }
-    }
-
-    final customById = <String, List<int>>{};
-    for (var i = 0; i < savedItems.length; i++) {
-      final act = ActivityItem(
-        id: savedItems[i].title,
-        type: savedItems[i].type,
-        title: savedItems[i].title,
-        description: savedItems[i].description,
-        priority: savedItems[i].priority,
-        itemDate: savedItems[i].date,
-        itemTime: savedItems[i].time,
-        status: savedItems[i].status,
-      );
-      // Busca coincidencia por índice si el orden coincide con lo guardado.
-      final matchByIdx = byIndex[i];
-      if (matchByIdx != null) {
-        customById[act.id] = matchByIdx;
-      }
-    }
-
-    ReminderNotificationService.instance.syncReminders(
-      savedItems
-          .map(
-            (e) => ActivityItem(
-              id: e.title,
-              type: e.type,
-              title: e.title,
-              description: e.description,
-              priority: e.priority,
-              itemDate: e.date,
-              itemTime: e.time,
-              status: e.status,
-            ),
-          )
-          .toList(),
-      replaceAll: false,
-      defaults: _typeDefaults,
-      customOffsetsByItemId: customById,
-    );
-
-    // Sincroniza en Supabase los schedules de los ítems creados más recientes si tienen fecha.
-    for (var i = 0; i < _items.length; i++) {
-      final custom = _customOffsetsByIndex[i];
-      if (custom == null) continue;
-      final candidate = savedItems.firstWhere(
-        (s) =>
-            s.title == _items[i].title &&
-            s.type == _items[i].type &&
-            s.date == _items[i].date,
-        orElse: () => _items[i],
-      );
-      if (candidate.date != null && candidate.date!.isNotEmpty) {
-        // Solo sincroniza en BD si el backend devolvió un id real; de lo contrario se sincronizará al cargar actividades.
-        final asActivity = ActivityItem(
-          id: '',
-          type: candidate.type,
-          title: candidate.title,
-          description: candidate.description,
-          priority: candidate.priority,
-          itemDate: candidate.date,
-          itemTime: candidate.time,
-          status: candidate.status,
-        );
-        await NotificationScheduleService.instance.syncItemSchedules(
-          item: asActivity,
-          defaults: _typeDefaults,
-          customOffsets: custom,
-        );
-      }
-    }
-  }
-
   Future<void> _executeSave() async {
     setState(() {
       _isSaving = true;
@@ -362,14 +278,25 @@ class _AnalysisReviewScreenState extends State<AnalysisReviewScreen> {
     });
 
     try {
-      final savedCount = await _apiService.saveConfirmedItems(
+      final saved = await _apiService.saveConfirmedItems(
         _items,
         audioPath: widget.audioPath,
         transcript: widget.rawTranscription,
         simulateError: _simulateStorageError,
+        customOffsetsByIndex: _customOffsetsByIndex,
       );
+      final savedCount = saved.count;
 
-      await _syncSavedSchedules();
+      ReminderNotificationService.instance.syncReminders(
+        saved.items,
+        replaceAll: false,
+        defaults: _typeDefaults,
+        customOffsetsByItemId: {
+          for (final item in saved.items)
+            if (item.notificationOffsets != null)
+              item.id: item.notificationOffsets!,
+        },
+      );
 
       if (!mounted) return;
 

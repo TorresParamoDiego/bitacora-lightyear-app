@@ -60,33 +60,25 @@ class ActivitiesApiService {
         .map((e) => ActivityItem.fromJson(e as Map<String, dynamic>))
         .toList();
 
-    // Carga defaults por tipo y offsets personalizados en batch para no sobrescribir timers.
-    final defaults = await _scheduleService.loadTypeDefaults();
-    final customByItemId = await _scheduleService.loadCustomOffsetsByItemIds(
-      items.map((e) => e.id).toList(),
-    );
-
-    // Garantiza que ítems activos con fecha que aún no tengan filas en BD reciban su default.
-    for (final item in items) {
-      if (item.id.isEmpty || customByItemId.containsKey(item.id)) continue;
-      if (ReminderSchedule.isClosedStatus(item.status)) continue;
-      if (item.itemDate == null || item.itemDate!.trim().isEmpty) continue;
-      try {
-        await _scheduleService.syncItemSchedules(
-          item: item,
-          defaults: defaults,
-        );
-      } catch (e) {
-        debugPrint('⚠️ Error inicializando schedules por defecto para ${item.id}: $e');
-      }
+    if (kIsWeb) {
+      final defaults = await _scheduleService.loadTypeDefaults();
+      final legacyOffsets = await _scheduleService.loadCustomOffsetsByItemIds(
+        items.where((item) => item.notificationOffsets == null)
+            .map((item) => item.id)
+            .toList(),
+      );
+      _reminders.syncReminders(
+        items,
+        replaceAll: recordingId == null,
+        defaults: defaults,
+        customOffsetsByItemId: {
+          ...legacyOffsets,
+          for (final item in items)
+            if (item.notificationOffsets != null)
+              item.id: item.notificationOffsets!,
+        },
+      );
     }
-
-    _reminders.syncReminders(
-      items,
-      replaceAll: recordingId == null,
-      defaults: defaults,
-      customOffsetsByItemId: customByItemId,
-    );
     return items;
   }
 
@@ -239,6 +231,9 @@ class ActivitiesApiService {
       'time': newTime,
       'status': newStatus,
     };
+    if (customOffsets != null) {
+      payload['notification_offsets'] = customOffsets;
+    }
 
     if (dateChanged || timeChanged || statusChanged) {
       payload.addAll(

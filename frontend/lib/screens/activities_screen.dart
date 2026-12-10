@@ -5,6 +5,7 @@ import '../models/recording_item.dart';
 import '../services/activities_api_service.dart';
 import '../services/notification_schedule_service.dart';
 import '../widgets/activity_edit_dialog.dart';
+import 'activity_detail_screen.dart';
 
 class ActivitiesScreen extends StatefulWidget {
   final String? initialItemId;
@@ -290,10 +291,18 @@ class _ActivitiesScreenState extends State<ActivitiesScreen> {
     }
   }
 
+  Future<void> _openDetailScreen(ActivityItem item) async {
+    await Navigator.of(context).push(
+      MaterialPageRoute(builder: (_) => ActivityDetailScreen(itemId: item.id)),
+    );
+
+    if (mounted) {
+      await _loadData();
+    }
+  }
+
   Future<void> _openEditDialog(ActivityItem item) async {
-    final currentOffsets =
-        _customOffsetsByItemId[item.id] ??
-        await NotificationScheduleService.instance.getOffsetsForItem(item.id);
+    final currentOffsets = item.notificationOffsets;
     if (!mounted) return;
 
     final result = await showDialog(
@@ -403,6 +412,39 @@ class _ActivitiesScreenState extends State<ActivitiesScreen> {
           ),
         );
       }
+    }
+  }
+
+  bool _isOverdue(ActivityItem item) {
+    final status = (item.status ?? 'pending').toLowerCase();
+
+    if (status == 'completed' || status == 'cancelled') {
+      return false;
+    }
+
+    if (item.itemDate == null || item.itemDate!.trim().isEmpty) {
+      return false;
+    }
+
+    try {
+      final dateParts = item.itemDate!.trim().split('-');
+
+      final year = int.parse(dateParts[0]);
+      final month = int.parse(dateParts[1]);
+      final day = int.parse(dateParts[2].split('T').first);
+
+      int hour = 9;
+      int minute = 0;
+
+      if (item.itemTime != null && item.itemTime!.trim().isNotEmpty) {
+        final timeParts = item.itemTime!.trim().split(':');
+        hour = int.parse(timeParts[0]);
+        minute = int.parse(timeParts[1]);
+      }
+
+      return DateTime(year, month, day, hour, minute).isBefore(DateTime.now());
+    } catch (_) {
+      return false;
     }
   }
 
@@ -645,7 +687,7 @@ class _ActivitiesScreenState extends State<ActivitiesScreen> {
     final isReminder = normalizedType == 'reminder';
     final isCompleted = item.status == 'completed';
     final isCancelled = item.status == 'cancelled';
-
+    final isOverdue = _isOverdue(item);
     Color typeColor;
     IconData typeIcon;
     if (isTask) {
@@ -661,7 +703,8 @@ class _ActivitiesScreenState extends State<ActivitiesScreen> {
 
     final effectiveOffsets = _typeDefaults.resolveOffsetsForItem(
       itemType: item.type,
-      customItemOffsets: _customOffsetsByItemId[item.id],
+      customItemOffsets:
+          item.notificationOffsets ?? _customOffsetsByItemId[item.id],
     );
     final prioLabel = _priorityLabel(item.priority);
 
@@ -671,13 +714,19 @@ class _ActivitiesScreenState extends State<ActivitiesScreen> {
       shape: RoundedRectangleBorder(
         borderRadius: BorderRadius.circular(14),
         side: BorderSide(
-          color: isCompleted
+          color: isOverdue
+              ? Colors.red.shade400
+              : isCompleted
               ? Colors.grey.shade300
               : typeColor.withValues(alpha: 0.25),
-          width: 1,
+          width: isOverdue ? 1.5 : 1,
         ),
       ),
-      color: isCompleted ? const Color(0xFFFAFAFA) : Colors.white,
+      color: isOverdue
+          ? const Color(0xFFFFF1F0)
+          : isCompleted
+          ? const Color(0xFFFAFAFA)
+          : Colors.white,
       child: Padding(
         padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
         child: Row(
@@ -704,7 +753,7 @@ class _ActivitiesScreenState extends State<ActivitiesScreen> {
             const SizedBox(width: 10),
             Expanded(
               child: InkWell(
-                onTap: () => _openEditDialog(item),
+                onTap: () => _openDetailScreen(item),
                 child: Column(
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
@@ -773,7 +822,11 @@ class _ActivitiesScreenState extends State<ActivitiesScreen> {
                       style: TextStyle(
                         fontSize: 15,
                         fontWeight: FontWeight.bold,
-                        color: isCompleted ? Colors.grey : Colors.black87,
+                        color: isCompleted
+                            ? Colors.grey
+                            : isOverdue
+                            ? Colors.red.shade900
+                            : Colors.black87,
                         decoration: isCompleted
                             ? TextDecoration.lineThrough
                             : null,

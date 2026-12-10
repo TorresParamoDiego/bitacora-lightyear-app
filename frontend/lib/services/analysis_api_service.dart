@@ -3,6 +3,7 @@ import 'dart:async';
 import 'package:http/http.dart' as http;
 import 'package:supabase_flutter/supabase_flutter.dart';
 import '../core/config/api_config.dart';
+import '../models/activity_item.dart';
 import '../models/extracted_item.dart';
 import 'audio_upload_helper.dart';
 
@@ -80,15 +81,16 @@ class AnalysisApiService {
     }
   }
 
-Future<int> saveConfirmedItems(
+  Future<({int count, List<ActivityItem> items})> saveConfirmedItems(
     List<ExtractedItem> items, {
     String? audioPath,
     String? userId,
     String? recordingId,
     String? transcript, // Agrega este parámetro
     bool simulateError = false,
+    Map<int, List<int>> customOffsetsByIndex = const {},
   }) async {
-    if (items.isEmpty) return 0;
+    if (items.isEmpty) return (count: 0, items: <ActivityItem>[]);
 
     final path = audioPath;
     final hasAudio = path != null && path.isNotEmpty;
@@ -102,6 +104,10 @@ Future<int> saveConfirmedItems(
       if (recordingId != null) 'recording_id': recordingId,
       if (transcript != null) 'transcript': transcript, // Envía la transcripción
       'simulate_error': simulateError,
+      if (customOffsetsByIndex.isNotEmpty)
+        'custom_offsets_by_index': customOffsetsByIndex.map(
+          (index, offsets) => MapEntry(index.toString(), offsets),
+        ),
     });
 
     try {
@@ -134,10 +140,14 @@ Future<int> saveConfirmedItems(
 
       if (response.statusCode >= 200 && response.statusCode < 300) {
         final decoded = jsonDecode(response.body);
-        if (decoded is Map<String, dynamic> && decoded['saved_count'] != null) {
-          return (decoded['saved_count'] as num).toInt();
+        if (decoded is Map<String, dynamic> && decoded['items'] is List) {
+          final saved = (decoded['items'] as List)
+              .whereType<Map<String, dynamic>>()
+              .map(ActivityItem.fromJson)
+              .toList();
+          return (count: saved.length, items: saved);
         }
-        return items.length;
+        throw const AnalysisApiException('Respuesta de guardado inválida.');
       }
 
       final errorBody = _parseError(response.body);
@@ -146,29 +156,6 @@ Future<int> saveConfirmedItems(
       );
     } catch (error) {
       throw AnalysisApiException('Error al guardar elementos: $error');
-    }
-  }
-
-  Future<List<ExtractedItem>> getSavedItems() async {
-    final uri = Uri.parse('$_cleanBaseUrl/api/items');
-
-    try {
-      final response = await _client
-          .get(uri, headers: _headers)
-          .timeout(const Duration(seconds: 15));
-
-      if (response.statusCode == 200) {
-        final decoded = jsonDecode(response.body);
-        if (decoded is Map<String, dynamic> && decoded['items'] is List) {
-          return (decoded['items'] as List)
-              .whereType<Map<String, dynamic>>()
-              .map((i) => ExtractedItem.fromJson(i))
-              .toList();
-        }
-      }
-      return [];
-    } catch (_) {
-      return [];
     }
   }
 

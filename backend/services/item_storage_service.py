@@ -4,8 +4,10 @@ import datetime
 import json
 import logging
 from pathlib import Path
-from uuid import uuid4
+from uuid import UUID, uuid4
 from typing import Any
+
+from fastapi import HTTPException
 
 from schemas.analysis import ExtractedItem
 from services.supabase_client import supabase
@@ -276,12 +278,9 @@ def sync_item_notification_schedules(
             
             
 
-DEFAULT_USER_ID = "00000000-0000-0000-0000-000000000001"
-
-
 def save_items(
     items: list[ExtractedItem],
-    user_id: str | None = None,
+    user_id: str,
     recording_id: str | None = None,
     simulate_error: bool = False,
     custom_offsets_by_index: dict[int, list[int]] | None = None,
@@ -295,7 +294,23 @@ def save_items(
     if not items:
         return 0, []
 
-    effective_user_id = user_id or DEFAULT_USER_ID
+    if recording_id:
+        try:
+            recording_id = str(UUID(recording_id))
+        except ValueError as exc:
+            raise HTTPException(status_code=422, detail="ID de grabación inválido.") from exc
+
+        recording = (
+            supabase.table("recordings")
+            .select("id")
+            .eq("id", recording_id)
+            .eq("user_id", user_id)
+            .limit(1)
+            .execute()
+        )
+        if not recording.data:
+            raise HTTPException(status_code=404, detail="No se encontró la grabación.")
+
     now_iso = datetime.datetime.now(datetime.timezone.utc).isoformat()
     prepared: list[dict[str, Any]] = []
 
@@ -315,7 +330,7 @@ def save_items(
             else None
         )
         record["id"] = str(uuid4())
-        record["user_id"] = effective_user_id
+        record["user_id"] = user_id
         if recording_id:
             record["recording_id"] = recording_id
         if not record.get("date"):
@@ -335,19 +350,29 @@ def save_items(
         raise RuntimeError(f"Error al persistir en la base de datos Supabase: {exc}") from exc
 
     # 2. Programación de avisos en `item_notification_schedules`
-    type_defaults = _load_user_type_defaults(effective_user_id)
-    for idx, rec in enumerate(prepared):
-        custom = rec.get("notification_offsets")
-        sync_item_notification_schedules(
-            item_id=rec["id"],
-            user_id=effective_user_id,
-            item_type=str(rec.get("type") or "task"),
-            status=rec.get("status"),
-            date_str=rec.get("date"),
-            time_str=rec.get("time"),
-            custom_offsets=custom,
-            type_defaults=type_defaults,
-        )
+    try:
+        type_defaults = _load_user_type_defaults(user_id)
+        for rec in prepared:
+            custom = rec.get("notification_offsets")
+            sync_item_notification_schedules(
+                item_id=rec["id"],
+                user_id=user_id,
+                item_type=str(rec.get("type") or "task"),
+                status=rec.get("status"),
+                date_str=rec.get("date"),
+                time_str=rec.get("time"),
+                custom_offsets=custom,
+                type_defaults=type_defaults,
+            )
+    except Exception:
+        # El FK elimina los avisos del lote cuando se retiran sus actividades.
+        try:
+            supabase.table("items").delete().eq("user_id", user_id).in_(
+                "id", [record["id"] for record in prepared]
+            ).execute()
+        except Exception:
+            logger.exception("No se pudo revertir el lote tras fallar la programación")
+        raise
 
     # 3. Respaldo local JSON para redundancia (solo si la BD tuvo éxito)
     try:
@@ -360,11 +385,10 @@ def save_items(
     return len(prepared), prepared
 
 
-def list_items(user_id: str | None = None, recording_id: str | None = None) -> list[dict[str, Any]]:
+def list_items(user_id: str, recording_id: str | None = None) -> list[dict[str, Any]]:
     """Devuelve la lista de elementos guardados desde Supabase o fallback local."""
-    effective_user_id = user_id or DEFAULT_USER_ID
     try:
-        query = supabase.table("items").select("*").eq("user_id", effective_user_id)
+        query = supabase.table("items").select("*").eq("user_id", user_id)
         if recording_id:
             query = query.eq("recording_id", recording_id)
 
@@ -374,7 +398,7 @@ def list_items(user_id: str | None = None, recording_id: str | None = None) -> l
     except Exception as exc:
         logger.debug("Lectura de Supabase no disponible o error: %s", exc)
 
-    local = [i for i in _read_local_items() if i.get("user_id") == effective_user_id]
+    local = [i for i in _read_local_items() if i.get("user_id") == user_id]
     if recording_id:
         local = [i for i in local if i.get("recording_id") == recording_id]
     return local

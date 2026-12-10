@@ -79,6 +79,7 @@ Future<void> main() async {
     await ReminderNotificationService.instance.initialize(
       onOpenItem: openActivityDetail,
       onInAppAlert: _showInAppAlert,
+      onForegroundPush: _showForegroundReminder,
       pushEnabled: pushEnabled,
     );
   } catch (e) {
@@ -88,6 +89,9 @@ Future<void> main() async {
   runApp(const BitacoraLightyearApp());
 
   _listenAuthChanges();
+  if (pushEnabled && Supabase.instance.client.auth.currentSession != null) {
+    unawaited(AuthService().registerFcmToken());
+  }
 
   // 4. Si la app se abrió desde una notificación, ir al detalle.
   WidgetsBinding.instance.addPostFrameCallback((_) {
@@ -183,6 +187,27 @@ void openActivityDetail(String itemId) {
       builder: (_) => ActivityDetailScreen(itemId: itemId),
     ),
   );
+}
+
+bool _showForegroundReminder(String? itemId, String? title, String? body) {
+  if (Supabase.instance.client.auth.currentSession == null) return true;
+
+  final messenger = appScaffoldMessengerKey.currentState;
+  if (messenger == null) return false;
+
+  messenger.showSnackBar(
+    SnackBar(
+      duration: const Duration(seconds: 10),
+      content: Text([if (title != null) title, if (body != null) body].join('\n')),
+      action: itemId == null
+          ? null
+          : SnackBarAction(
+              label: 'Ver',
+              onPressed: () => openActivityDetail(itemId),
+            ),
+    ),
+  );
+  return true;
 }
 
 /// Alerta dentro de la app cuando se cumple un recordatorio (Web).

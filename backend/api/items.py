@@ -113,6 +113,8 @@ def create_user_activities(
             "saved_count": saved_count,
             "items": created_items,
         }
+    except HTTPException:
+        raise
     except Exception as exc:
         logger.exception("Error al crear actividades")
         raise HTTPException(

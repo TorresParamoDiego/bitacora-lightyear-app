@@ -28,7 +28,10 @@ router = APIRouter(prefix="/api", tags=["US3 - Análisis y Extracción"])
     response_model=AnalysisResponse,
     status_code=status.HTTP_200_OK,
 )
-async def analyze_text(request: AnalysisRequest) -> AnalysisResponse:
+async def analyze_text(
+    request: AnalysisRequest,
+    _user_id: str = Depends(get_current_user_id),
+) -> AnalysisResponse:
     try:
         result = await run_in_threadpool(
             analyze_transcription,
@@ -54,16 +57,13 @@ async def create_items(
     user_id: str = Depends(get_current_user_id),
 ) -> SaveItemsResponse:
     try:
-        kwargs = {}
-        if request.simulate_error:
-            kwargs["simulate_error"] = True
-
         count, saved = await run_in_threadpool(
             save_items,
             request.items,
             user_id,
             request.recording_id,
-            **kwargs,
+            simulate_error=request.simulate_error,
+            custom_offsets_by_index=request.custom_offsets_by_index,
         )
         return SaveItemsResponse(
             saved_count=count,
@@ -121,10 +121,6 @@ async def create_items_with_audio(
                 logger.warning("No se pudo actualizar la transcripción del audio: %s", e)
 
         try:
-            kwargs = {}
-            if request.simulate_error:
-                kwargs["simulate_error"] = True
-
             # 3. CORRECCIÓN CLAVE: Pasamos audio_data["id"] como recording_id estricto
             # para que los items pertenezcan únicamente a esta grabación recién creada.
             count, saved = await run_in_threadpool(
@@ -132,11 +128,12 @@ async def create_items_with_audio(
                 request.items,
                 user_id,
                 audio_data["id"], # <-- Usar el ID del audio recién subido
-                **kwargs,
+                simulate_error=request.simulate_error,
+                custom_offsets_by_index=request.custom_offsets_by_index,
             )
         except Exception:
             try:
-                await run_in_threadpool(delete_audio, audio_data["id"])
+                await delete_audio(audio_data["id"])
             except Exception:
                 logger.exception("No se pudo limpiar el audio tras fallar el guardado")
             raise

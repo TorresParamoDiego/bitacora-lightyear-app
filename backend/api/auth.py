@@ -3,7 +3,7 @@ import logging
 from fastapi import APIRouter, HTTPException
 from pydantic import BaseModel, EmailStr, Field
 from supabase_auth.errors import AuthApiError
-from services.supabase_client import supabase
+from services.supabase_client import create_supabase_client
 
 router = APIRouter(prefix="/api/auth", tags=["Autenticación"])
 logger = logging.getLogger("uvicorn.error")
@@ -16,7 +16,7 @@ class RegisterRequest(BaseModel):
 @router.post("/register", status_code=201)
 def register(body: RegisterRequest):
     try:
-        result = supabase.auth.sign_up({
+        result = create_supabase_client().auth.sign_up({
             "email": str(body.email).strip().lower(),
             "password": body.password,
             "options": {"data": {"full_name": body.full_name.strip()}},

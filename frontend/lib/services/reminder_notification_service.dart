@@ -13,6 +13,11 @@ import 'reminder_schedule.dart';
 
 typedef OpenItemCallback = void Function(String itemId);
 typedef InAppAlertCallback = void Function(ReminderTrigger trigger);
+typedef ForegroundPushCallback = bool Function(
+  String? itemId,
+  String? title,
+  String? body,
+);
 typedef RefreshCallback = Future<void> Function();
 
 class ReminderNotificationService {
@@ -35,6 +40,7 @@ class ReminderNotificationService {
 
   OpenItemCallback? _onOpenItem;
   InAppAlertCallback? _onInAppAlert;
+  ForegroundPushCallback? _onForegroundPush;
   Timer? _periodicSyncTimer;
   String? _launchItemId;
   bool _initialized = false;
@@ -48,10 +54,12 @@ class ReminderNotificationService {
   Future<void> initialize({
     required OpenItemCallback onOpenItem,
     InAppAlertCallback? onInAppAlert,
+    ForegroundPushCallback? onForegroundPush,
     bool pushEnabled = false,
   }) async {
     _onOpenItem = onOpenItem;
     _onInAppAlert = onInAppAlert;
+    _onForegroundPush = onForegroundPush;
     _pushEnabled = pushEnabled;
     if (_initialized) return;
     _initialized = true;
@@ -139,6 +147,7 @@ class ReminderNotificationService {
     final title = notification?.title ?? message.data['title']?.toString();
     final body = notification?.body ?? message.data['body']?.toString();
     if (title == null && body == null) return;
+    if (_onForegroundPush?.call(itemId, title, body) == true) return;
 
     if (itemId != null) _shownItemIds.add(itemId);
     await _localNotifications.show(

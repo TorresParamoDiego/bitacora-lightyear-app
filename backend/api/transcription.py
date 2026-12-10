@@ -1,8 +1,8 @@
 """Router independiente para US2. Registrar en backend/main.py."""
-from fastapi import APIRouter, File, HTTPException, UploadFile
-from groq import APIStatusError
+from fastapi import APIRouter, Depends, File, HTTPException, UploadFile
 from fastapi.concurrency import run_in_threadpool
 
+from core.deps import get_current_user_id
 from schemas.transcription import TranscriptionResponse
 from services.transcription_service import transcribe_bytes
 
@@ -11,7 +11,10 @@ import logging
 logger = logging.getLogger("uvicorn.error")
 
 @router.post("", response_model=TranscriptionResponse)
-async def transcribe_audio(audio: UploadFile = File(...)) -> TranscriptionResponse:
+async def transcribe_audio(
+    audio: UploadFile = File(...),
+    _user_id: str = Depends(get_current_user_id),
+) -> TranscriptionResponse:
     filename = audio.filename or "audio.webm"
     try:
         content = await audio.read()

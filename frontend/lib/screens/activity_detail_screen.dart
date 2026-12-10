@@ -2,6 +2,8 @@ import 'package:flutter/material.dart';
 import '../models/activity_item.dart';
 import '../services/activities_api_service.dart';
 import '../widgets/activity_edit_dialog.dart';
+import '../models/notification_preferences.dart';
+import '../services/notification_schedule_service.dart';
 
 class ActivityDetailScreen extends StatefulWidget {
   final String itemId;
@@ -15,17 +17,34 @@ class _ActivityDetailScreenState extends State<ActivityDetailScreen> {
   final ActivitiesApiService _apiService = ActivitiesApiService();
   late Future<List<ActivityItem>> _futureActivities;
   bool _busy = false;
+  TypeNotificationDefaults _typeDefaults = TypeNotificationDefaults();
 
   @override
   void initState() {
     super.initState();
     _loadData();
+    _loadNotificationDefaults();
   }
 
   void _loadData() {
     setState(() {
       _futureActivities = _apiService.getActivities();
     });
+  }
+
+  Future<void> _loadNotificationDefaults() async {
+    try {
+      final defaults = await NotificationScheduleService.instance
+          .loadTypeDefaults();
+
+      if (!mounted) return;
+
+      setState(() {
+        _typeDefaults = defaults;
+      });
+    } catch (e) {
+      debugPrint('Error cargando defaults de notificaciones: $e');
+    }
   }
 
   Future<void> _toggleStatus(ActivityItem item) async {
@@ -70,6 +89,7 @@ class _ActivityDetailScreenState extends State<ActivityDetailScreen> {
           date: item.itemDate,
           time: item.itemTime,
           status: item.status ?? 'pending',
+          notificationOffsets: item.notificationOffsets,
         ),
       ),
     );
@@ -77,7 +97,15 @@ class _ActivityDetailScreenState extends State<ActivityDetailScreen> {
     if (result != null) {
       setState(() => _busy = true);
       try {
-        await _apiService.updateItem(item, result);
+        final customOffsets = result['notification_offsets'] is List
+            ? List<int>.from(result['notification_offsets'] as List)
+            : null;
+
+        await _apiService.updateItem(
+          item,
+          result,
+          customOffsets: customOffsets,
+        );
         if (!mounted) return;
         ScaffoldMessenger.of(context).showSnackBar(
           const SnackBar(content: Text('Actividad modificada correctamente')),
@@ -142,9 +170,9 @@ class _ActivityDetailScreenState extends State<ActivityDetailScreen> {
   }
 
   Color _typeColor(String type) => switch (type.toLowerCase()) {
-    'event' => Colors.purple,
-    'reminder' => Colors.green,
-    'task' => Colors.blue,
+    'task' => const Color(0xFF5C4EE5),
+    'reminder' => const Color(0xFFE67E22),
+    'event' => const Color(0xFF3498DB),
     _ => Colors.grey,
   };
 
@@ -253,6 +281,10 @@ class _ActivityDetailScreenState extends State<ActivityDetailScreen> {
             }
 
             final item = matches.first;
+            final effectiveOffsets = _typeDefaults.resolveOffsetsForItem(
+              itemType: item.type,
+              customItemOffsets: item.notificationOffsets,
+            );
             final completed = item.status?.toLowerCase() == 'completed';
             final overdue = _isOverdue(item);
 
@@ -478,6 +510,33 @@ class _ActivityDetailScreenState extends State<ActivityDetailScreen> {
                         item.itemTime ??
                             'Sin hora asignada (09:00 AM por defecto)',
                       ),
+                    ),
+                    ListTile(
+                      leading: const Icon(
+                        Icons.notifications_active_outlined,
+                        color: Color(0xFF5C4EE5),
+                      ),
+                      title: const Text('Notificaciones'),
+                      subtitle: effectiveOffsets.isEmpty
+                          ? const Text('Sin notificaciones configuradas')
+                          : Wrap(
+                              spacing: 6,
+                              runSpacing: 6,
+                              children: effectiveOffsets.map((minutes) {
+                                return Chip(
+                                  avatar: const Icon(
+                                    Icons.notifications_none,
+                                    size: 16,
+                                  ),
+                                  label: Text(
+                                    NotificationOffset(minutes).formatLabel(),
+                                  ),
+                                  visualDensity: VisualDensity.compact,
+                                  backgroundColor: const Color(0xFFEEECFC),
+                                  side: BorderSide.none,
+                                );
+                              }).toList(),
+                            ),
                     ),
                     ListTile(
                       leading: Icon(

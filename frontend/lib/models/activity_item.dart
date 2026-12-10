@@ -8,7 +8,7 @@ class ActivityItem {
   final String? itemTime;
   final String? status;
   final String? sourceExcerpt; // Agrega esta línea
-
+  final List<int>? notificationOffsets;
   ActivityItem({
     required this.id,
     required this.type,
@@ -19,6 +19,7 @@ class ActivityItem {
     this.itemTime,
     this.status,
     this.sourceExcerpt, // Agrega esta línea
+    this.notificationOffsets,
   });
 
   factory ActivityItem.fromJson(Map<String, dynamic> json) {
@@ -32,6 +33,12 @@ class ActivityItem {
       itemTime: (json['time'] ?? json['item_time'])?.toString(),
       status: json['status']?.toString(),
       sourceExcerpt: json['source_excerpt']?.toString(), // Agrega esta línea
+      notificationOffsets: json['notification_offsets'] is List
+          ? (json['notification_offsets'] as List)
+                .map((e) => int.tryParse(e.toString()))
+                .whereType<int>()
+                .toList()
+          : null,
     );
   }
 
@@ -44,6 +51,7 @@ class ActivityItem {
     String? itemDate,
     String? itemTime,
     String? status,
+    List<int>? notificationOffsets,
   }) {
     return ActivityItem(
       id: id,
@@ -55,6 +63,7 @@ class ActivityItem {
       itemTime: itemTime ?? this.itemTime,
       status: status ?? this.status,
       sourceExcerpt: sourceExcerpt,
+      notificationOffsets: notificationOffsets ?? this.notificationOffsets,
     );
   }
 }
