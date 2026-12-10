@@ -1,7 +1,9 @@
 # backend/api/voice.py
 """Rutas HTTP relacionadas con notas de voz."""
 
-# Modifica la importación en la línea 4
+from uuid import UUID
+
+from fastapi.responses import JSONResponse
 from fastapi import APIRouter, Depends, File, UploadFile, status, HTTPException
 from services.supabase_client import supabase
 from core.deps import get_current_user_id
@@ -45,3 +47,40 @@ def get_user_recordings(user_id: str = Depends(get_current_user_id)):
         return {"recordings": res.data or []}
     except Exception as exc:
         raise HTTPException(status_code=500, detail="Error al obtener las grabaciones") from exc
+
+
+@router.get("/recordings/{recording_id}/audio-url")
+def get_recording_audio_url(
+    recording_id: UUID, user_id: str = Depends(get_current_user_id)
+):
+    """Firma el audio privado de una grabación que pertenece a la sesión."""
+    try:
+        result = (
+            supabase.table("recordings")
+            .select("storage_bucket, storage_path")
+            .eq("id", str(recording_id))
+            .eq("user_id", user_id)
+            .limit(1)
+            .execute()
+        )
+        if not result.data or not result.data[0].get("storage_path"):
+            raise HTTPException(status_code=404, detail="No se encontró la grabación.")
+
+        recording = result.data[0]
+        bucket = recording.get("storage_bucket") or "audios"
+        if bucket != "audios":
+            raise HTTPException(status_code=404, detail="No se encontró el audio.")
+
+        signed = supabase.storage.from_(bucket).create_signed_url(
+            recording["storage_path"], 300
+        )
+        url = signed.get("signedURL") or signed.get("signedUrl")
+        if not isinstance(url, str) or not url:
+            raise ValueError("Storage no devolvio un enlace firmado.")
+        return JSONResponse({"url": url}, headers={"Cache-Control": "no-store"})
+    except HTTPException:
+        raise
+    except Exception as exc:
+        raise HTTPException(
+            status_code=503, detail="El audio no está disponible en este momento."
+        ) from exc

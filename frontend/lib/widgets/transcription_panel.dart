@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import '../models/extracted_item.dart';
 import '../models/transcription_result.dart';
 import '../services/transcription_api_service.dart';
 import '../services/analysis_api_service.dart';
@@ -32,19 +33,18 @@ class _TranscriptionPanelState extends State<TranscriptionPanel> {
     super.dispose();
   }
   Future<void> _transcribe() async {
-    final result = await widget.apiService.transcribeAudio(widget.audioPath);
-      if (!mounted) return;
-      setState(() {
-        _result = result;
-        if (result.completada) {
-          _textController.text = result.transcripcion;
-        }
-      });
-      if (result.completada) widget.onTranscriptReady?.call(result.transcripcion);
+    if (_loading) return;
+    setState(() {
+      _loading = true;
+      _error = null;
+    });
     try {
       final result = await widget.apiService.transcribeAudio(widget.audioPath);
       if (!mounted) return;
-      setState(() => _result = result);
+      setState(() {
+        _result = result;
+        if (result.completada) _textController.text = result.transcripcion;
+      });
       if (result.completada) widget.onTranscriptReady?.call(result.transcripcion);
     } on TranscriptionException catch (error) {
       if (mounted) setState(() => _error = error.message);
@@ -58,11 +58,28 @@ class _TranscriptionPanelState extends State<TranscriptionPanel> {
   @override
   void initState() {
     super.initState();
-    WidgetsBinding.instance.addPostFrameCallback((_) => _transcribe());
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (mounted) _transcribe();
+    });
   }
 
   @override
   Widget build(BuildContext context) {
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        _buildTranscription(context),
+        const SizedBox(height: 8),
+        OutlinedButton.icon(
+          onPressed: _isAnalyzing ? null : () => _openReview(const []),
+          icon: const Icon(Icons.save_outlined),
+          label: const Text('Guardar solo la nota de voz'),
+        ),
+      ],
+    );
+  }
+
+  Widget _buildTranscription(BuildContext context) {
     if (_loading) {
       return const Card(
         child: Padding(
@@ -188,29 +205,28 @@ class _TranscriptionPanelState extends State<TranscriptionPanel> {
       _analysisError = null;
     });
 
+    final analysisService = AnalysisApiService();
     try {
-      final analysisService = AnalysisApiService();
       final items = await analysisService.analyzeTranscription(transcript);
-      if (!mounted) return;
-
-      Navigator.of(context).push(
-        MaterialPageRoute(
-          builder: (_) => AnalysisReviewScreen(
-            initialItems: items,
-            rawTranscription: transcript,
-            audioPath: widget.audioPath,
-            apiService: analysisService,
-          ),
-        ),
-      );
+      if (mounted) _openReview(items, transcript: transcript);
     } catch (e) {
-      if (mounted) {
-        setState(() => _analysisError = e.toString());
-      }
+      if (mounted) setState(() => _analysisError = e.toString());
     } finally {
-      if (mounted) {
-        setState(() => _isAnalyzing = false);
-      }
+      analysisService.close();
+      if (mounted) setState(() => _isAnalyzing = false);
     }
+  }
+
+  void _openReview(List<ExtractedItem> items, {String? transcript}) {
+    final noteText = transcript ?? _textController.text.trim();
+    Navigator.of(context).push(
+      MaterialPageRoute<void>(
+        builder: (_) => AnalysisReviewScreen(
+          initialItems: items,
+          rawTranscription: noteText,
+          audioPath: widget.audioPath,
+        ),
+      ),
+    );
   }
 }

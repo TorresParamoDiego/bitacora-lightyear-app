@@ -52,9 +52,14 @@ class _AnalysisReviewScreenState extends State<AnalysisReviewScreen> {
     _loadTypeDefaults();
   }
 
+  @override
+  void dispose() {
+    if (widget.apiService == null) _apiService.close();
+    super.dispose();
+  }
+
   Future<void> _loadTypeDefaults() async {
-    final loaded = await NotificationScheduleService.instance
-        .loadTypeDefaults();
+    final loaded = await NotificationScheduleService.instance.loadTypeDefaults();
     if (!mounted) return;
     setState(() {
       _typeDefaults = loaded;
@@ -165,20 +170,23 @@ class _AnalysisReviewScreenState extends State<AnalysisReviewScreen> {
   }
 
   bool get _hasRecurringSeries => _items.any(
-    (item) =>
-        RegExp(r'\(\d+/\d+\)$').hasMatch(item.title.trim()) ||
-        item.title.toLowerCase().startsWith('generar más recordatorios:') ||
-        item.description.toLowerCase().contains('ocurrencia '),
-  );
+        (item) =>
+            RegExp(r'\(\d+/\d+\)$').hasMatch(item.title.trim()) ||
+            item.title.toLowerCase().startsWith('generar más recordatorios:') ||
+            item.description.toLowerCase().contains('ocurrencia '),
+      );
 
   bool get _hasInferredOrBroadDate => _items.any(
-    (item) =>
-        item.description.toLowerCase().contains('fecha inferida') ||
-        item.description.toLowerCase().contains('fecha aproximada'),
-  );
+        (item) =>
+            item.description.toLowerCase().contains('fecha inferida') ||
+            item.description.toLowerCase().contains('fecha aproximada'),
+      );
+
+  bool get _hasAudio => widget.audioPath?.isNotEmpty ?? false;
 
   Future<void> _promptSaveConfirmation() async {
-    if (_items.isEmpty) {
+    if (_isSaving) return;
+    if (_items.isEmpty && !_hasAudio) {
       ScaffoldMessenger.of(context).showSnackBar(
         const SnackBar(content: Text('No hay elementos para guardar.')),
       );
@@ -209,7 +217,9 @@ class _AnalysisReviewScreenState extends State<AnalysisReviewScreen> {
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
             Text(
-              '¿Deseas confirmar el guardado de ${_items.length} elemento(s) revisado(s) en la base de datos?',
+              _items.isEmpty
+                  ? '¿Guardar esta grabación como nota de voz?'
+                  : '¿Guardar los ${_items.length} elementos revisados?',
             ),
             if (hasRecurring || hasInferredDate) ...[
               const SizedBox(height: 12),
@@ -271,8 +281,8 @@ class _AnalysisReviewScreenState extends State<AnalysisReviewScreen> {
     }
   }
 
-  // Vincula cada ítem guardado en la BD con sus `offset_minutes` personalizados o default.
   Future<void> _executeSave() async {
+    if (_isSaving) return;
     setState(() {
       _isSaving = true;
       _storageErrorMessage = null;
@@ -313,14 +323,15 @@ class _AnalysisReviewScreenState extends State<AnalysisReviewScreen> {
             color: secondaryGreen,
             size: 54,
           ),
-          title: const Text(
-            'Elementos guardados',
+          title: Text(
+            savedCount == 0 ? 'Nota de voz guardada' : 'Elementos guardados',
             textAlign: TextAlign.center,
             style: TextStyle(fontWeight: FontWeight.bold),
           ),
           content: Text(
-            'Se han guardado $savedCount elementos correctamente '
-            'en tu bitácora.',
+            savedCount == 0
+                ? 'Puedes reproducirla en el historial de notas de voz.'
+                : 'Se han guardado $savedCount elementos en tu bitácora.',
             textAlign: TextAlign.center,
           ),
           actions: [
@@ -499,9 +510,8 @@ class _AnalysisReviewScreenState extends State<AnalysisReviewScreen> {
           status: result['status'],
         );
         if (result['notification_offsets'] is List) {
-          _customOffsetsByIndex[originalIndex] = List<int>.from(
-            result['notification_offsets'] as List,
-          );
+          _customOffsetsByIndex[originalIndex] =
+              List<int>.from(result['notification_offsets'] as List);
         }
       });
     }
@@ -533,9 +543,8 @@ class _AnalysisReviewScreenState extends State<AnalysisReviewScreen> {
           ),
         );
         if (result['notification_offsets'] is List) {
-          _customOffsetsByIndex[newIndex] = List<int>.from(
-            result['notification_offsets'] as List,
-          );
+          _customOffsetsByIndex[newIndex] =
+              List<int>.from(result['notification_offsets'] as List);
         }
       });
     }
@@ -709,7 +718,11 @@ class _AnalysisReviewScreenState extends State<AnalysisReviewScreen> {
                         itemBuilder: (context, index) {
                           final item = _filteredItems[index];
                           final originalIndex = _items.indexOf(item);
-                          return _buildItemCard(item, index, originalIndex);
+                          return _buildItemCard(
+                            item,
+                            index,
+                            originalIndex,
+                          );
                         },
                       ),
               ),
@@ -980,19 +993,15 @@ class _AnalysisReviewScreenState extends State<AnalysisReviewScreen> {
       ),
       child: Row(
         mainAxisSize: MainAxisSize.min,
-        crossAxisAlignment: CrossAxisAlignment.center,
         children: [
           Icon(icon, size: 13, color: color),
           const SizedBox(width: 4),
-          Flexible(
-            child: Text(
-              label,
-              softWrap: true,
-              style: TextStyle(
-                color: color,
-                fontSize: 11,
-                fontWeight: FontWeight.w600,
-              ),
+          Text(
+            label,
+            style: TextStyle(
+              color: color,
+              fontSize: 11,
+              fontWeight: FontWeight.w600,
             ),
           ),
         ],
@@ -1099,7 +1108,9 @@ class _AnalysisReviewScreenState extends State<AnalysisReviewScreen> {
               label: Text(
                 _isSaving
                     ? 'Guardando...'
-                    : 'Confirmar y Guardar (${_items.length})',
+                    : _items.isEmpty && _hasAudio
+                        ? 'Guardar nota de voz'
+                        : 'Confirmar y Guardar (${_items.length})',
                 style: const TextStyle(
                   color: Colors.white,
                   fontSize: 15,

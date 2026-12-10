@@ -71,7 +71,15 @@ class _TranscriptionsScreenState extends State<TranscriptionsScreen> {
           if (snapshot.connectionState == ConnectionState.waiting) {
             return const Center(child: CircularProgressIndicator());
           }
-          if (snapshot.hasError || (snapshot.data ?? []).isEmpty) {
+          if (snapshot.hasError) {
+            return Center(
+              child: TextButton(
+                onPressed: _loadRecordings,
+                child: const Text('No se pudo cargar el historial. Reintentar'),
+              ),
+            );
+          }
+          if ((snapshot.data ?? []).isEmpty) {
             return const Center(
               child: Text('No hay transcripciones disponibles'),
             );

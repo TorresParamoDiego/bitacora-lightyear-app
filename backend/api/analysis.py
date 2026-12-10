@@ -5,7 +5,6 @@ import logging
 from fastapi import APIRouter, Depends, File, Form, HTTPException, UploadFile, status
 from fastapi.concurrency import run_in_threadpool
 from pydantic import ValidationError
-from services.supabase_client import supabase
 
 from core.deps import get_current_user_id
 from schemas.analysis import (
@@ -102,32 +101,15 @@ async def create_items_with_audio(
         except ValidationError as exc:
             raise HTTPException(status_code=422, detail=exc.errors()) from exc
 
-        if not request.items:
-            raise HTTPException(
-                status_code=422,
-                detail="Se requiere al menos una actividad para guardar el audio.",
-            )
-
-        # 1. Se guarda el audio en Supabase Storage y se crea el registro en la tabla 'recordings'
-        audio_data = await save_audio(audio, user_id)
-        
-        # 2. Actualizamos la transcripción si viene en la petición
-        if getattr(request, "transcript", None):
-            try:
-                supabase.table("recordings").update(
-                    {"transcript": request.transcript}
-                ).eq("id", audio_data["id"]).execute()
-            except Exception as e:
-                logger.warning("No se pudo actualizar la transcripción del audio: %s", e)
+        transcript = (request.transcript or "").strip() or None
+        audio_data = await save_audio(audio, user_id, transcript=transcript)
 
         try:
-            # 3. CORRECCIÓN CLAVE: Pasamos audio_data["id"] como recording_id estricto
-            # para que los items pertenezcan únicamente a esta grabación recién creada.
             count, saved = await run_in_threadpool(
                 save_items,
                 request.items,
                 user_id,
-                audio_data["id"], # <-- Usar el ID del audio recién subido
+                audio_data["id"],
                 simulate_error=request.simulate_error,
                 custom_offsets_by_index=request.custom_offsets_by_index,
             )
@@ -141,12 +123,15 @@ async def create_items_with_audio(
         return SaveItemsResponse(
             saved_count=count,
             items=saved,
-            message=f"Se guardaron {count} elementos correctamente.",
+            message=(
+                f"Se guardaron el audio y {count} actividades."
+                if count else "Se guardó la nota de voz."
+            ),
         )
     except HTTPException:
         raise
     except Exception as exc:
-        logger.exception("Error al guardar actividades y audio: %s", exc)
+        logger.exception("Error al guardar la nota de voz: %s", exc)
         raise HTTPException(
             status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
             detail="No se pudieron guardar el audio y las actividades.",

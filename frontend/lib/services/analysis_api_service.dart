@@ -90,10 +90,11 @@ class AnalysisApiService {
     bool simulateError = false,
     Map<int, List<int>> customOffsetsByIndex = const {},
   }) async {
-    if (items.isEmpty) return (count: 0, items: <ActivityItem>[]);
-
     final path = audioPath;
     final hasAudio = path != null && path.isNotEmpty;
+    if (items.isEmpty && !hasAudio) {
+      return (count: 0, items: <ActivityItem>[]);
+    }
     final uri = Uri.parse(
       '$_cleanBaseUrl/api/items${hasAudio ? '/with-audio' : ''}',
     );

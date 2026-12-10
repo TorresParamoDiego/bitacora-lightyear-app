@@ -15,7 +15,9 @@ ALLOWED_EXTENSIONS = {".aac"}
 MAX_FILE_SIZE = 25 * 1024 * 1024  # 25 MB
 
 
-async def save_audio(file: UploadFile, user_id: str) -> dict:
+async def save_audio(
+    file: UploadFile, user_id: str, *, transcript: str | None = None
+) -> dict:
     """Valida, sube un archivo a Supabase Storage y registra en la base de datos."""
     extension = Path(file.filename or "").suffix.lower()
 
@@ -65,6 +67,7 @@ async def save_audio(file: UploadFile, user_id: str) -> dict:
                         "original_filename": file.filename,
                         "mime_type": "audio/aac",
                         "analysis_status": "pending",
+                        "transcript": transcript,
                     }).execute()
                 )
 

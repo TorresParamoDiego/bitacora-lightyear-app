@@ -43,6 +43,23 @@ class ActivitiesApiService {
         .toList();
   }
 
+  Future<String> getRecordingAudioUrl(String recordingId) async {
+    final encodedId = Uri.encodeComponent(recordingId);
+    final response = await http.get(
+      Uri.parse('$_base/voice/recordings/$encodedId/audio-url'),
+      headers: _headers,
+    ).timeout(const Duration(seconds: 20));
+    final data = json.decode(utf8.decode(response.bodyBytes));
+    if (response.statusCode != 200) {
+      throw Exception(_detail(data, 'No fue posible abrir el audio.'));
+    }
+    final url = data is Map ? data['url'] : null;
+    if (url is! String || url.isEmpty) {
+      throw Exception('No se recibió un enlace para reproducir el audio.');
+    }
+    return url;
+  }
+
   Future<List<ActivityItem>> getActivities({String? recordingId}) async {
     String url = '$_base/api/items';
     if (recordingId != null) {

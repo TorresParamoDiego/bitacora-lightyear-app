@@ -261,11 +261,6 @@ class BitacoraLightyearApp extends StatelessWidget {
     // Evaluar si ya existe una sesión persistente guardada en el dispositivo
     final session = Supabase.instance.client.auth.currentSession;
 
-    // Sincronizar el token si el usuario ya viene autenticado
-    if (session != null) {
-      AuthService().registerFcmToken();
-    }
-
     return MaterialApp(
       navigatorKey: appNavigatorKey,
       scaffoldMessengerKey: appScaffoldMessengerKey,
