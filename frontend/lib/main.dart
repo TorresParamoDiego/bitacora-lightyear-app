@@ -6,6 +6,7 @@ import 'package:firebase_messaging/firebase_messaging.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
 import 'package:flutter_dotenv/flutter_dotenv.dart';
 
+import 'core/theme/app_theme.dart';
 import 'services/activities_api_service.dart';
 import 'services/auth_service.dart';
 import 'services/reminder_notification_service.dart';
@@ -86,6 +87,7 @@ Future<void> main() async {
     debugPrint('❌ Error inicializando notificaciones locales: $e');
   }
 
+  await loadAppTheme();
   runApp(const BitacoraLightyearApp());
 
   _listenAuthChanges();
@@ -261,22 +263,18 @@ class BitacoraLightyearApp extends StatelessWidget {
     // Evaluar si ya existe una sesión persistente guardada en el dispositivo
     final session = Supabase.instance.client.auth.currentSession;
 
-    return MaterialApp(
-      navigatorKey: appNavigatorKey,
-      scaffoldMessengerKey: appScaffoldMessengerKey,
-      title: 'Bitácora Lightyear',
-      debugShowCheckedModeBanner: false,
-      theme: ThemeData(
-        colorScheme: ColorScheme.fromSeed(
-          seedColor: const Color(0xFF5C4EE5),
-          primary: const Color(0xFF5C4EE5),
-          secondary: const Color(0xFF2ECC71),
-          tertiary: const Color(0xFF3498DB),
-        ),
-        useMaterial3: true,
+    return ValueListenableBuilder<ThemeMode>(
+      valueListenable: appThemeMode,
+      builder: (context, mode, _) => MaterialApp(
+        navigatorKey: appNavigatorKey,
+        scaffoldMessengerKey: appScaffoldMessengerKey,
+        title: 'Bitácora Lightyear',
+        debugShowCheckedModeBanner: false,
+        theme: buildAppTheme(Brightness.light),
+        darkTheme: buildAppTheme(Brightness.dark),
+        themeMode: mode,
+        home: session != null ? const HomeScreen() : const LoginScreen(),
       ),
-      // Si la sesión existe, va directo a HomeScreen; de lo contrario a LoginScreen
-      home: session != null ? const HomeScreen() : const LoginScreen(),
     );
   }
 }

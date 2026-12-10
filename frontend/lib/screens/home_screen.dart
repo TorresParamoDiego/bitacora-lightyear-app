@@ -1,20 +1,23 @@
 import 'package:flutter/material.dart';
 import 'voice_recorder_screen.dart';
 import 'activities_screen.dart';
-import 'transcriptions_screen.dart'; // Añadir arriba
+import 'transcriptions_screen.dart';
+
+enum HomeTab { recorder, activities, history }
 
 class HomeScreen extends StatefulWidget {
-  const HomeScreen({super.key});
+  const HomeScreen({super.key, this.initialTab = HomeTab.recorder});
+
+  final HomeTab initialTab;
 
   @override
   State<HomeScreen> createState() => _HomeScreenState();
 }
 
 class _HomeScreenState extends State<HomeScreen> {
-  int _currentIndex = 0;
+  late int _currentIndex = widget.initialTab.index;
 
-  // Cambiar esta clave reconstruye ActivitiesScreen.
-  int _activitiesRefreshKey = 0;
+  int _activitiesRefreshVersion = 0;
   int _historyRefreshKey = 0;
 
   @override
@@ -25,20 +28,23 @@ class _HomeScreenState extends State<HomeScreen> {
         children: [
           const VoiceRecorderScreen(),
 
-          ActivitiesScreen(key: ValueKey(_activitiesRefreshKey)),
-          TranscriptionsScreen(key: ValueKey('history_$_historyRefreshKey')),
+          ActivitiesScreen(refreshVersion: _activitiesRefreshVersion),
+          TranscriptionsScreen(
+            key: ValueKey('history_$_historyRefreshKey'),
+            onRecord: () => setState(() => _currentIndex = 0),
+          ),
         ],
       ),
       bottomNavigationBar: BottomNavigationBar(
         currentIndex: _currentIndex,
         selectedItemColor: Theme.of(context).colorScheme.primary,
         onTap: (index) {
+          if (index == _currentIndex) return;
           setState(() {
             _currentIndex = index;
 
-            // Al entrar a Actividades, fuerza una consulta nueva.
             if (index == 1) {
-              _activitiesRefreshKey++;
+              _activitiesRefreshVersion++;
             }
             if (index == 2) _historyRefreshKey++;
           });

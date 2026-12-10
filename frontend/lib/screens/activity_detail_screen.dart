@@ -2,8 +2,11 @@ import 'package:flutter/material.dart';
 import '../models/activity_item.dart';
 import '../services/activities_api_service.dart';
 import '../widgets/activity_edit_dialog.dart';
+import '../widgets/lightyear_orbit.dart';
 import '../models/notification_preferences.dart';
 import '../services/notification_schedule_service.dart';
+
+enum _DetailAction { refresh, delete }
 
 class ActivityDetailScreen extends StatefulWidget {
   final String itemId;
@@ -48,7 +51,9 @@ class _ActivityDetailScreenState extends State<ActivityDetailScreen> {
   }
 
   Future<void> _toggleStatus(ActivityItem item) async {
-    final newStatus = item.status?.toLowerCase() == 'completed'
+    if (_busy) return;
+    final status = item.status?.toLowerCase();
+    final newStatus = status == 'completed' || status == 'cancelled'
         ? 'pending'
         : 'completed';
     setState(() => _busy = true);
@@ -68,7 +73,7 @@ class _ActivityDetailScreenState extends State<ActivityDetailScreen> {
     } catch (e) {
       if (mounted) {
         ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(content: Text(e.toString().replaceFirst('Exception: ', ''))),
+          const SnackBar(content: Text('No pudimos confirmar el estado. Actualiza el detalle para comprobarlo.')),
         );
       }
     } finally {
@@ -77,10 +82,12 @@ class _ActivityDetailScreenState extends State<ActivityDetailScreen> {
   }
 
   Future<void> _edit(ActivityItem item) async {
+    if (_busy) return;
     final result = await showDialog<Map<String, dynamic>>(
       context: context,
       barrierDismissible: false,
       builder: (_) => ActivityEditDialog(
+        typeDefaults: _typeDefaults,
         item: ActivityDialogData(
           title: item.title,
           description: item.description,
@@ -94,7 +101,7 @@ class _ActivityDetailScreenState extends State<ActivityDetailScreen> {
       ),
     );
 
-    if (result != null) {
+    if (result != null && mounted && !_busy) {
       setState(() => _busy = true);
       try {
         final customOffsets = result['notification_offsets'] is List
@@ -114,8 +121,8 @@ class _ActivityDetailScreenState extends State<ActivityDetailScreen> {
       } catch (e) {
         if (mounted) {
           ScaffoldMessenger.of(context).showSnackBar(
-            SnackBar(
-              content: Text(e.toString().replaceFirst('Exception: ', '')),
+            const SnackBar(
+              content: Text('No pudimos confirmar los cambios. Actualiza el detalle para comprobarlos.'),
             ),
           );
         }
@@ -126,9 +133,11 @@ class _ActivityDetailScreenState extends State<ActivityDetailScreen> {
   }
 
   Future<void> _delete(ActivityItem item) async {
+    if (_busy) return;
     final confirmed = await showDialog<bool>(
       context: context,
       builder: (ctx) => AlertDialog(
+        scrollable: true,
         title: const Text('Eliminar actividad'),
         content: Text(
           '¿Seguro que deseas eliminar "${item.title}"? Esta acción no se puede deshacer.',
@@ -146,7 +155,7 @@ class _ActivityDetailScreenState extends State<ActivityDetailScreen> {
       ),
     );
 
-    if (confirmed == true) {
+    if (confirmed == true && mounted && !_busy) {
       setState(() => _busy = true);
       try {
         await _apiService.deleteItem(item);
@@ -158,8 +167,8 @@ class _ActivityDetailScreenState extends State<ActivityDetailScreen> {
       } catch (e) {
         if (mounted) {
           ScaffoldMessenger.of(context).showSnackBar(
-            SnackBar(
-              content: Text(e.toString().replaceFirst('Exception: ', '')),
+            const SnackBar(
+              content: Text('No pudimos confirmar que se eliminó. Actualiza el detalle para comprobarlo.'),
             ),
           );
         }
@@ -169,18 +178,11 @@ class _ActivityDetailScreenState extends State<ActivityDetailScreen> {
     }
   }
 
-  Color _typeColor(String type) => switch (type.toLowerCase()) {
-    'task' => const Color(0xFF5C4EE5),
-    'reminder' => const Color(0xFFE67E22),
-    'event' => const Color(0xFF3498DB),
-    _ => Colors.grey,
-  };
-
-  Color _priorityColor(String? p) => switch (p?.toLowerCase()) {
-    'high' => Colors.red,
-    'medium' => Colors.orange,
-    'low' => Colors.blue,
-    _ => Colors.grey,
+  IconData _typeIcon(String type) => switch (type.toLowerCase()) {
+    'task' => Icons.task_alt_rounded,
+    'reminder' => Icons.notifications_outlined,
+    'event' => Icons.event_outlined,
+    _ => Icons.rocket_launch_rounded,
   };
 
   String _typeLabel(String type) => switch (type.toLowerCase()) {
@@ -191,9 +193,9 @@ class _ActivityDetailScreenState extends State<ActivityDetailScreen> {
   };
 
   String _priorityLabel(String? p) => switch (p?.toLowerCase()) {
-    'high' => 'Alta',
-    'medium' => 'Media',
-    'low' => 'Baja',
+    'high' => 'Prioridad alta',
+    'medium' => 'Prioridad media',
+    'low' => 'Prioridad baja',
     _ => 'Sin prioridad',
   };
 
@@ -229,362 +231,341 @@ class _ActivityDetailScreenState extends State<ActivityDetailScreen> {
     }
   }
 
-  @override
-  Widget build(BuildContext context) {
-    return Stack(
-      children: [
-        FutureBuilder<List<ActivityItem>>(
-          future: _futureActivities,
-          builder: (context, snapshot) {
-            if (snapshot.connectionState == ConnectionState.waiting) {
-              return const Scaffold(
-                body: Center(child: CircularProgressIndicator()),
-              );
-            }
-            if (snapshot.hasError) {
-              return Scaffold(
-                appBar: AppBar(title: const Text('Detalle de actividad')),
-                body: Center(
-                  child: Column(
-                    mainAxisAlignment: MainAxisAlignment.center,
-                    children: [
-                      const Icon(
-                        Icons.error_outline,
-                        size: 48,
-                        color: Colors.red,
-                      ),
-                      const SizedBox(height: 12),
-                      const Text('No fue posible cargar la actividad.'),
-                      const SizedBox(height: 12),
-                      ElevatedButton(
-                        onPressed: _loadData,
-                        child: const Text('Reintentar'),
-                      ),
-                    ],
-                  ),
-                ),
-              );
-            }
+  String _dateLabel(String? date) {
+    final value = date?.trim() ?? '';
+    if (value.isEmpty) return 'Sin fecha';
+    final parsed = DateTime.tryParse(value);
+    if (parsed == null) return value;
+    return '${parsed.day}/${parsed.month}/${parsed.year}';
+  }
 
-            final matches = (snapshot.data ?? []).where(
-              (item) => item.id == widget.itemId,
-            );
-            if (matches.isEmpty) {
-              return Scaffold(
-                appBar: AppBar(title: const Text('Actividad no encontrada')),
-                body: const Center(
-                  child: Text(
-                    'La actividad ya no está disponible o fue eliminada.',
-                  ),
-                ),
-              );
-            }
+  String _timeLabel(ActivityItem item) {
+    final value = item.itemTime?.trim() ?? '';
+    if (value.isEmpty) {
+      return item.itemDate?.trim().isNotEmpty == true
+          ? 'Sin hora asignada. Los avisos toman las 09:00 como referencia.'
+          : 'Sin hora asignada';
+    }
+    return RegExp(r'^\d{2}:\d{2}').stringMatch(value) ?? value;
+  }
 
-            final item = matches.first;
-            final effectiveOffsets = _typeDefaults.resolveOffsetsForItem(
-              itemType: item.type,
-              customItemOffsets: item.notificationOffsets,
-            );
-            final completed = item.status?.toLowerCase() == 'completed';
-            final overdue = _isOverdue(item);
+  Widget _card(Widget child, {Color? color}) {
+    return Card(
+      margin: EdgeInsets.zero,
+      elevation: 0,
+      color: color,
+      child: Padding(padding: const EdgeInsets.all(18), child: child),
+    );
+  }
 
-            return Scaffold(
-              appBar: AppBar(
-                title: const Text('Detalle de actividad'),
-                actions: [
-                  IconButton(
-                    icon: const Icon(Icons.edit_outlined),
-                    tooltip: 'Editar',
-                    onPressed: () => _edit(item),
-                  ),
-                  IconButton(
-                    icon: const Icon(Icons.delete_outline),
-                    tooltip: 'Eliminar',
-                    onPressed: () => _delete(item),
-                  ),
-                  IconButton(
-                    icon: const Icon(Icons.refresh),
-                    tooltip: 'Recargar',
-                    onPressed: _loadData,
-                  ),
-                ],
-              ),
-              body: SingleChildScrollView(
-                padding: const EdgeInsets.all(20),
+  Widget _badge(String label, Color background, Color foreground) {
+    return DecoratedBox(
+      decoration: BoxDecoration(
+        color: background,
+        borderRadius: BorderRadius.circular(12),
+      ),
+      child: Padding(
+        padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+        child: Text(label, style: TextStyle(color: foreground)),
+      ),
+    );
+  }
+
+  Widget _header(ActivityItem item) {
+    final theme = Theme.of(context);
+    final colors = theme.colorScheme;
+    final status = item.status?.toLowerCase();
+    final overdue = _isOverdue(item);
+    final mayReopen = status == 'completed' || status == 'cancelled';
+    final statusLabel = switch (status) {
+      'completed' => 'Completada',
+      'cancelled' => 'Cancelada',
+      _ => overdue ? 'Vencida' : 'Pendiente',
+    };
+    final priority = item.priority?.trim() ?? '';
+
+    return _card(
+      Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          Row(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              LightyearEmblem(icon: _typeIcon(item.type)),
+              const SizedBox(width: 12),
+              Expanded(
                 child: Column(
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
-                    Wrap(
-                      spacing: 8,
-                      runSpacing: 6,
-                      children: [
-                        Container(
-                          padding: const EdgeInsets.symmetric(
-                            horizontal: 10,
-                            vertical: 4,
-                          ),
-                          decoration: BoxDecoration(
-                            color: _typeColor(item.type).withOpacity(0.15),
-                            borderRadius: BorderRadius.circular(8),
-                            border: Border.all(
-                              color: _typeColor(item.type),
-                              width: 0.8,
-                            ),
-                          ),
-                          child: Text(
-                            _typeLabel(item.type),
-                            style: TextStyle(
-                              fontSize: 12,
-                              fontWeight: FontWeight.bold,
-                              color: _typeColor(item.type),
-                            ),
-                          ),
-                        ),
-                        if (item.priority != null && item.priority!.isNotEmpty)
-                          Container(
-                            padding: const EdgeInsets.symmetric(
-                              horizontal: 10,
-                              vertical: 4,
-                            ),
-                            decoration: BoxDecoration(
-                              color: _priorityColor(
-                                item.priority,
-                              ).withOpacity(0.15),
-                              borderRadius: BorderRadius.circular(8),
-                              border: Border.all(
-                                color: _priorityColor(item.priority),
-                                width: 0.8,
-                              ),
-                            ),
-                            child: Text(
-                              _priorityLabel(item.priority),
-                              style: TextStyle(
-                                fontSize: 12,
-                                fontWeight: FontWeight.bold,
-                                color: _priorityColor(item.priority),
-                              ),
-                            ),
-                          ),
-                        if (overdue)
-                          Container(
-                            padding: const EdgeInsets.symmetric(
-                              horizontal: 10,
-                              vertical: 4,
-                            ),
-                            decoration: BoxDecoration(
-                              color: Colors.red.withOpacity(0.2),
-                              borderRadius: BorderRadius.circular(8),
-                              border: Border.all(color: Colors.red, width: 0.8),
-                            ),
-                            child: const Text(
-                              'Vencida',
-                              style: TextStyle(
-                                fontSize: 12,
-                                fontWeight: FontWeight.bold,
-                                color: Colors.red,
-                              ),
-                            ),
-                          ),
-                      ],
-                    ),
-                    const SizedBox(height: 16),
-
-                    Text(
-                      item.title,
-                      style: Theme.of(context).textTheme.headlineSmall
-                          ?.copyWith(
-                            fontWeight: FontWeight.bold,
-                            decoration: completed
-                                ? TextDecoration.lineThrough
-                                : null,
-                            color: overdue ? Colors.red.shade900 : null,
-                          ),
-                    ),
-                    const SizedBox(height: 16),
-
-                    Card(
-                      elevation: 0,
-                      color: Colors.grey.shade100,
-                      shape: RoundedRectangleBorder(
-                        borderRadius: BorderRadius.circular(12),
-                      ),
-                      child: Padding(
-                        padding: const EdgeInsets.all(16),
-                        child: SizedBox(
-                          width: double.infinity,
-                          child: Column(
-                            crossAxisAlignment: CrossAxisAlignment.start,
-                            children: [
-                              const Text(
-                                'Descripción',
-                                style: TextStyle(
-                                  fontWeight: FontWeight.bold,
-                                  color: Colors.grey,
-                                  fontSize: 12,
-                                ),
-                              ),
-                              const SizedBox(height: 6),
-                              Text(
-                                item.description?.isNotEmpty == true
-                                    ? item.description!
-                                    : 'Sin descripción adicional.',
-                                style: const TextStyle(
-                                  fontSize: 15,
-                                  height: 1.4,
-                                ),
-                              ),
-                            ],
-                          ),
-                        ),
-                      ),
-                    ),
-
-                    // Tarjeta de Transcripción
-                    if (item.sourceExcerpt != null &&
-                        item.sourceExcerpt!.trim().isNotEmpty) ...[
-                      const SizedBox(height: 16),
-                      Card(
-                        elevation: 0,
-                        color: const Color(0xFFEEECFC),
-                        shape: RoundedRectangleBorder(
-                          borderRadius: BorderRadius.circular(12),
-                        ),
-                        child: Padding(
-                          padding: const EdgeInsets.all(16),
-                          child: SizedBox(
-                            width: double.infinity,
-                            child: Column(
-                              crossAxisAlignment: CrossAxisAlignment.start,
-                              children: [
-                                const Row(
-                                  children: [
-                                    Icon(
-                                      Icons.mic,
-                                      size: 16,
-                                      color: Color(0xFF5C4EE5),
-                                    ),
-                                    SizedBox(width: 6),
-                                    Text(
-                                      'Transcripción original',
-                                      style: TextStyle(
-                                        fontWeight: FontWeight.bold,
-                                        color: Color(0xFF5C4EE5),
-                                        fontSize: 12,
-                                      ),
-                                    ),
-                                  ],
-                                ),
-                                const SizedBox(height: 6),
-                                Text(
-                                  item.sourceExcerpt!,
-                                  style: const TextStyle(
-                                    fontSize: 15,
-                                    height: 1.4,
-                                    color: Colors.black87,
-                                  ),
-                                ),
-                              ],
-                            ),
-                          ),
-                        ),
-                      ),
-                    ],
-
-                    const SizedBox(height: 20),
-
-                    ListTile(
-                      leading: const Icon(
-                        Icons.calendar_today,
-                        color: Colors.indigo,
-                      ),
-                      title: const Text('Fecha asignada'),
-                      subtitle: Text(item.itemDate ?? 'Sin fecha asignada'),
-                    ),
-                    ListTile(
-                      leading: const Icon(
-                        Icons.access_time,
-                        color: Colors.blueGrey,
-                      ),
-                      title: const Text('Hora asignada'),
-                      subtitle: Text(
-                        item.itemTime ??
-                            'Sin hora asignada (09:00 AM por defecto)',
-                      ),
-                    ),
-                    ListTile(
-                      leading: const Icon(
-                        Icons.notifications_active_outlined,
-                        color: Color(0xFF5C4EE5),
-                      ),
-                      title: const Text('Notificaciones'),
-                      subtitle: effectiveOffsets.isEmpty
-                          ? const Text('Sin notificaciones configuradas')
-                          : Wrap(
-                              spacing: 6,
-                              runSpacing: 6,
-                              children: effectiveOffsets.map((minutes) {
-                                return Chip(
-                                  avatar: const Icon(
-                                    Icons.notifications_none,
-                                    size: 16,
-                                  ),
-                                  label: Text(
-                                    NotificationOffset(minutes).formatLabel(),
-                                  ),
-                                  visualDensity: VisualDensity.compact,
-                                  backgroundColor: const Color(0xFFEEECFC),
-                                  side: BorderSide.none,
-                                );
-                              }).toList(),
-                            ),
-                    ),
-                    ListTile(
-                      leading: Icon(
-                        completed ? Icons.check_circle : Icons.pending,
-                        color: completed ? Colors.green : Colors.orange,
-                      ),
-                      title: const Text('Estatus'),
-                      subtitle: Text(completed ? 'Completada' : 'Pendiente'),
-                    ),
-                    const SizedBox(height: 24),
-
-                    SizedBox(
-                      width: double.infinity,
-                      child: FilledButton.icon(
-                        style: FilledButton.styleFrom(
-                          backgroundColor: completed
-                              ? Colors.orange
-                              : Colors.green,
-                          padding: const EdgeInsets.symmetric(vertical: 14),
-                          shape: RoundedRectangleBorder(
-                            borderRadius: BorderRadius.circular(12),
-                          ),
-                        ),
-                        icon: Icon(completed ? Icons.undo : Icons.check),
-                        label: Text(
-                          completed
-                              ? 'Marcar como pendiente'
-                              : 'Marcar como completada',
-                          style: const TextStyle(
-                            fontSize: 16,
-                            fontWeight: FontWeight.bold,
-                          ),
-                        ),
-                        onPressed: () => _toggleStatus(item),
-                      ),
-                    ),
+                    Text(_typeLabel(item.type), style: theme.textTheme.labelLarge),
+                    const SizedBox(height: 4),
+                    Text(item.title, style: theme.textTheme.headlineSmall),
                   ],
                 ),
               ),
-            );
-          },
-        ),
-        if (_busy)
-          const Align(
-            alignment: Alignment.topCenter,
-            child: LinearProgressIndicator(),
+            ],
           ),
+          const SizedBox(height: 12),
+          Wrap(
+            spacing: 8,
+            runSpacing: 8,
+            children: [
+              _badge(
+                statusLabel,
+                overdue ? colors.errorContainer : colors.primaryContainer,
+                overdue ? colors.onErrorContainer : colors.onPrimaryContainer,
+              ),
+              if (priority.isNotEmpty)
+                _badge(
+                  _priorityLabel(priority),
+                  colors.secondaryContainer,
+                  colors.onSecondaryContainer,
+                ),
+            ],
+          ),
+          const SizedBox(height: 16),
+          Wrap(
+            spacing: 8,
+            runSpacing: 8,
+            children: [
+              FilledButton.icon(
+                onPressed: _busy ? null : () => _toggleStatus(item),
+                icon: Icon(mayReopen ? Icons.undo_rounded : Icons.check_rounded),
+                label: Text(
+                  mayReopen ? 'Marcar como pendiente' : 'Marcar como completada',
+                ),
+              ),
+              OutlinedButton.icon(
+                onPressed: _busy ? null : () => _edit(item),
+                icon: const Icon(Icons.edit_outlined),
+                label: const Text('Editar'),
+              ),
+            ],
+          ),
+        ],
+      ),
+      color: colors.surfaceContainerLow,
+    );
+  }
+
+  Widget _informationRow(IconData icon, String label, Widget value) {
+    final theme = Theme.of(context);
+    return Row(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Icon(icon, color: theme.colorScheme.primary, size: 20),
+        const SizedBox(width: 10),
+        Expanded(
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Text(label, style: theme.textTheme.titleSmall),
+              const SizedBox(height: 4),
+              value,
+            ],
+          ),
+        ),
       ],
+    );
+  }
+
+  Widget _schedule(ActivityItem item) {
+    final theme = Theme.of(context);
+    final offsets = _typeDefaults.resolveOffsetsForItem(
+      itemType: item.type,
+      customItemOffsets: item.notificationOffsets,
+    );
+    return _card(
+      Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          Text('Agenda y avisos', style: theme.textTheme.titleLarge),
+          const SizedBox(height: 16),
+          _informationRow(Icons.calendar_today_outlined, 'Fecha', Text(_dateLabel(item.itemDate))),
+          const SizedBox(height: 12),
+          _informationRow(Icons.schedule_outlined, 'Hora', Text(_timeLabel(item))),
+          const SizedBox(height: 12),
+          _informationRow(
+            Icons.notifications_outlined,
+            'Avisos',
+            offsets.isEmpty
+                ? const Text('Sin avisos configurados')
+                : Wrap(
+                    spacing: 6,
+                    runSpacing: 6,
+                    children: [
+                      for (final minutes in offsets)
+                        _badge(
+                          NotificationOffset(minutes).formatLabel(),
+                          theme.colorScheme.primaryContainer,
+                          theme.colorScheme.onPrimaryContainer,
+                        ),
+                    ],
+                  ),
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _textSection(String title, String value, {IconData? icon}) {
+    final theme = Theme.of(context);
+    return _card(
+      Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          if (icon == null)
+            Text(title, style: theme.textTheme.titleLarge)
+          else
+            Row(
+              children: [
+                Icon(icon, color: theme.colorScheme.primary),
+                const SizedBox(width: 8),
+                Expanded(child: Text(title, style: theme.textTheme.titleLarge)),
+              ],
+            ),
+          const SizedBox(height: 8),
+          SelectableText(value),
+        ],
+      ),
+    );
+  }
+
+  Widget _detail(ActivityItem item) {
+    final description = item.description?.trim() ?? '';
+    final excerpt = item.sourceExcerpt?.trim() ?? '';
+    return LayoutBuilder(
+      builder: (context, constraints) {
+        final scale = MediaQuery.textScalerOf(context).scale(16) / 16;
+        final useColumns = constraints.maxWidth >= 830 * scale;
+        final schedule = _schedule(item);
+        final notes = Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            _textSection(
+              'Descripción',
+              description.isEmpty ? 'Sin descripción adicional.' : description,
+            ),
+            if (excerpt.isNotEmpty) ...[
+              const SizedBox(height: 12),
+              _textSection('Fragmento del dictado', excerpt, icon: Icons.graphic_eq_rounded),
+            ],
+          ],
+        );
+        return SingleChildScrollView(
+          padding: const EdgeInsets.all(16),
+          child: Center(
+            child: ConstrainedBox(
+              constraints: const BoxConstraints(maxWidth: 1080),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  if (_busy)
+                    const LinearProgressIndicator(semanticsLabel: 'Aplicando cambios'),
+                  _header(item),
+                  const SizedBox(height: 12),
+                  if (useColumns)
+                    Row(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Expanded(flex: 3, child: notes),
+                        const SizedBox(width: 12),
+                        Expanded(flex: 2, child: schedule),
+                      ],
+                    )
+                  else ...[
+                    schedule,
+                    const SizedBox(height: 12),
+                    notes,
+                  ],
+                ],
+              ),
+            ),
+          ),
+        );
+      },
+    );
+  }
+
+  Widget _unavailable({required bool canRetry}) {
+    return Center(
+      child: SingleChildScrollView(
+        padding: const EdgeInsets.all(24),
+        child: ConstrainedBox(
+          constraints: const BoxConstraints(maxWidth: 420),
+          child: _card(
+            Column(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                LightyearEmblem(
+                  icon: canRetry ? Icons.cloud_off_outlined : Icons.search_rounded,
+                ),
+                const SizedBox(height: 8),
+                Text(
+                  canRetry
+                      ? 'No pudimos cargar la actividad.'
+                      : 'Esta actividad ya no está disponible.',
+                  textAlign: TextAlign.center,
+                ),
+                if (canRetry) ...[
+                  const SizedBox(height: 8),
+                  OutlinedButton(onPressed: _loadData, child: const Text('Reintentar')),
+                ],
+              ],
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return FutureBuilder<List<ActivityItem>>(
+      future: _futureActivities,
+      builder: (context, snapshot) {
+        final loading = snapshot.connectionState == ConnectionState.waiting;
+        ActivityItem? match;
+        if (!loading && !snapshot.hasError) {
+          for (final item in snapshot.data ?? const <ActivityItem>[]) {
+            if (item.id == widget.itemId) {
+              match = item;
+              break;
+            }
+          }
+        }
+        final item = match;
+        return Scaffold(
+          appBar: AppBar(
+            title: const Text('Detalle de actividad', overflow: TextOverflow.ellipsis),
+            actions: [
+              if (item != null)
+                PopupMenuButton<_DetailAction>(
+                  tooltip: 'Opciones de la actividad',
+                  enabled: !_busy,
+                  onSelected: (action) {
+                    if (action == _DetailAction.delete) {
+                      _delete(item);
+                    } else {
+                      _loadData();
+                    }
+                  },
+                  itemBuilder: (_) => const [
+                    PopupMenuItem(value: _DetailAction.refresh, child: Text('Actualizar detalle')),
+                    PopupMenuItem(value: _DetailAction.delete, child: Text('Eliminar actividad')),
+                  ],
+                ),
+            ],
+          ),
+          body: SafeArea(
+            child: loading
+                ? const Center(child: CircularProgressIndicator(semanticsLabel: 'Cargando actividad'))
+                : item == null
+                    ? _unavailable(canRetry: snapshot.hasError)
+                    : _detail(item),
+          ),
+        );
+      },
     );
   }
 }

@@ -386,19 +386,9 @@ def save_items(
 
 
 def list_items(user_id: str, recording_id: str | None = None) -> list[dict[str, Any]]:
-    """Devuelve la lista de elementos guardados desde Supabase o fallback local."""
-    try:
-        query = supabase.table("items").select("*").eq("user_id", user_id)
-        if recording_id:
-            query = query.eq("recording_id", recording_id)
-
-        res = query.order("created_at", desc=True).execute()
-        if res and res.data is not None:
-            return res.data
-    except Exception as exc:
-        logger.debug("Lectura de Supabase no disponible o error: %s", exc)
-
-    local = [i for i in _read_local_items() if i.get("user_id") == user_id]
+    """Consulta la fuente principal para evitar mostrar datos ya eliminados."""
+    query = supabase.table("items").select("*").eq("user_id", user_id)
     if recording_id:
-        local = [i for i in local if i.get("recording_id") == recording_id]
-    return local
+        query = query.eq("recording_id", recording_id)
+    result = query.order("created_at", desc=True).execute()
+    return result.data or []

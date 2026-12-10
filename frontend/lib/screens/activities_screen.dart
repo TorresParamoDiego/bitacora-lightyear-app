@@ -1,4 +1,9 @@
+import 'dart:async';
+
+import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
+import '../widgets/lightyear_orbit.dart';
+import 'user_profile_screen.dart';
 import '../models/activity_item.dart';
 import '../models/notification_preferences.dart';
 import '../models/recording_item.dart';
@@ -8,12 +13,14 @@ import '../widgets/activity_edit_dialog.dart';
 import 'activity_detail_screen.dart';
 
 class ActivitiesScreen extends StatefulWidget {
+  final int refreshVersion;
   final String? initialItemId;
   final VoidCallback? onInitialItemHandled;
 
   const ActivitiesScreen({
     super.key,
     this.initialItemId,
+    this.refreshVersion = 0,
     this.onInitialItemHandled,
   });
 
@@ -25,6 +32,8 @@ class _ActivitiesScreenState extends State<ActivitiesScreen> {
   final _api = ActivitiesApiService();
 
   bool _loading = true;
+  bool _keepListVisible = false;
+  int _recordingsRequest = 0;
   String? _error;
 
   List<ActivityItem> _allActivities = [];
@@ -38,6 +47,8 @@ class _ActivitiesScreenState extends State<ActivitiesScreen> {
   String _sortBy = 'date_asc';
 
   String? _lastHandledInitialItemId;
+
+  ColorScheme get _colors => Theme.of(context).colorScheme;
 
   static const Color primaryPurple = Color(0xFF5C4EE5);
   static const Color secondaryGreen = Color(0xFF2ECC71);
@@ -53,6 +64,13 @@ class _ActivitiesScreenState extends State<ActivitiesScreen> {
   @override
   void didUpdateWidget(covariant ActivitiesScreen oldWidget) {
     super.didUpdateWidget(oldWidget);
+    if (widget.refreshVersion != oldWidget.refreshVersion) {
+      if (_loading) {
+        unawaited(_loadRecordings());
+      } else {
+        unawaited(_loadData(keepListVisible: true));
+      }
+    }
     if (widget.initialItemId != null &&
         widget.initialItemId != oldWidget.initialItemId) {
       _lastHandledInitialItemId = null;
@@ -106,37 +124,68 @@ class _ActivitiesScreenState extends State<ActivitiesScreen> {
     }
   }
 
-  Future<void> _loadData() async {
+  Future<T> _measureLoad<T>(String step, Future<T> Function() load) async {
+    final watch = Stopwatch()..start();
+    try {
+      return await load();
+    } finally {
+      if (kDebugMode) {
+        debugPrint('Actividades | $step | ${watch.elapsedMilliseconds} ms');
+      }
+    }
+  }
+
+  Future<void> _loadRecordings() async {
+    final request = ++_recordingsRequest;
+    try {
+      final recordings = await _measureLoad('notas para el filtro', _api.getRecordings);
+      if (!mounted || request != _recordingsRequest) return;
+      setState(() => _recordings = recordings);
+    } catch (_) {
+      if (kDebugMode) debugPrint('Actividades | No se pudo actualizar el filtro de notas');
+    }
+  }
+
+  Future<Map<String, List<int>>> _loadLegacyOffsets(List<ActivityItem> activities) {
+    return NotificationScheduleService.instance.loadCustomOffsetsByItemIds([
+      for (final item in activities)
+        if (item.notificationOffsets == null) item.id,
+    ]);
+  }
+
+  Future<void> _loadData({bool keepListVisible = false}) async {
     setState(() {
       _loading = true;
+      _keepListVisible = keepListVisible && _allActivities.isNotEmpty;
       _error = null;
     });
+    unawaited(_loadRecordings());
+
     try {
       final results = await Future.wait([
-        _api.getActivities(recordingId: _selectedRecordingId),
-        _api.getRecordings(),
-        NotificationScheduleService.instance.loadTypeDefaults(),
+        _measureLoad('lista', () => _api.getActivities(recordingId: _selectedRecordingId))
+            .then((activities) async => (
+                  activities,
+                  await _measureLoad('avisos de actividades anteriores',
+                      () => _loadLegacyOffsets(activities)),
+                )),
+        _measureLoad('avisos habituales',
+            NotificationScheduleService.instance.loadTypeDefaults),
       ]);
       if (!mounted) return;
-      final activities = results[0] as List<ActivityItem>;
-      final recordings = results[1] as List<RecordingItem>;
-      final defaults = results[2] as TypeNotificationDefaults;
-      final customMap = await NotificationScheduleService.instance
-          .loadCustomOffsetsByItemIds(activities.map((a) => a.id).toList());
-
-      if (!mounted) return;
+      final (activities, customMap) =
+          results[0] as (List<ActivityItem>, Map<String, List<int>>);
       setState(() {
         _allActivities = activities;
-        _recordings = recordings;
-        _typeDefaults = defaults;
+        _typeDefaults = results[1] as TypeNotificationDefaults;
         _customOffsetsByItemId = customMap;
         _loading = false;
       });
       _openInitialItemIfNeeded();
-    } catch (e) {
+    } catch (_) {
       if (!mounted) return;
       setState(() {
-        _error = e.toString().replaceFirst('Exception: ', '');
+        _error = 'No pudimos cargar tus actividades. Vuelve a intentarlo.';
         _loading = false;
       });
     }
@@ -165,13 +214,13 @@ class _ActivitiesScreenState extends State<ActivitiesScreen> {
   Future<void> _onRecordingChanged(String? recordingId) async {
     setState(() {
       _selectedRecordingId = recordingId;
+      _keepListVisible = false;
       _loading = true;
       _error = null;
     });
     try {
       final activities = await _api.getActivities(recordingId: recordingId);
-      final customMap = await NotificationScheduleService.instance
-          .loadCustomOffsetsByItemIds(activities.map((a) => a.id).toList());
+      final customMap = await _loadLegacyOffsets(activities);
       if (!mounted) return;
       setState(() {
         _allActivities = activities;
@@ -181,7 +230,7 @@ class _ActivitiesScreenState extends State<ActivitiesScreen> {
     } catch (e) {
       if (!mounted) return;
       setState(() {
-        _error = e.toString().replaceFirst('Exception: ', '');
+        _error = 'No pudimos cargar tus actividades. Vuelve a intentarlo.';
         _loading = false;
       });
     }
@@ -190,7 +239,8 @@ class _ActivitiesScreenState extends State<ActivitiesScreen> {
   List<ActivityItem> get _filteredActivities {
     final list = _allActivities.where((item) {
       if (_selectedType != 'all' && item.type != _selectedType) return false;
-      final status = item.status ?? 'pending';
+      final status = (item.status ?? 'pending').trim().toLowerCase();
+      if (_selectedStatus == 'overdue') return _isOverdue(item);
       if (_selectedStatus != 'all' && status != _selectedStatus) return false;
       return true;
     }).toList();
@@ -241,7 +291,7 @@ class _ActivitiesScreenState extends State<ActivitiesScreen> {
       ScaffoldMessenger.of(context).showSnackBar(
         SnackBar(
           content: Text(
-            'Error al actualizar: ${e.toString().replaceFirst("Exception: ", "")}',
+            'No pudimos actualizar el estado. Actualiza la lista para comprobarlo.',
           ),
           backgroundColor: Colors.red,
         ),
@@ -282,7 +332,7 @@ class _ActivitiesScreenState extends State<ActivitiesScreen> {
         ScaffoldMessenger.of(context).showSnackBar(
           SnackBar(
             content: Text(
-              'No se pudo crear: ${e.toString().replaceFirst("Exception: ", "")}',
+              'No pudimos crear la actividad. Actualiza la lista para comprobarlo.',
             ),
             backgroundColor: Colors.red,
           ),
@@ -302,7 +352,7 @@ class _ActivitiesScreenState extends State<ActivitiesScreen> {
   }
 
   Future<void> _openEditDialog(ActivityItem item) async {
-    final currentOffsets = item.notificationOffsets;
+    final currentOffsets = item.notificationOffsets ?? _customOffsetsByItemId[item.id];
     if (!mounted) return;
 
     final result = await showDialog(
@@ -346,7 +396,7 @@ class _ActivitiesScreenState extends State<ActivitiesScreen> {
         ScaffoldMessenger.of(context).showSnackBar(
           SnackBar(
             content: Text(
-              'Error al guardar: ${e.toString().replaceFirst("Exception: ", "")}',
+              'No pudimos guardar los cambios. Actualiza la lista para comprobarlo.',
             ),
             backgroundColor: Colors.red,
           ),
@@ -406,7 +456,7 @@ class _ActivitiesScreenState extends State<ActivitiesScreen> {
         ScaffoldMessenger.of(context).showSnackBar(
           SnackBar(
             content: Text(
-              'No se pudo eliminar: ${e.toString().replaceFirst("Exception: ", "")}',
+              'No pudimos eliminar la actividad. Actualiza la lista para comprobarlo.',
             ),
             backgroundColor: Colors.red,
           ),
@@ -416,36 +466,13 @@ class _ActivitiesScreenState extends State<ActivitiesScreen> {
   }
 
   bool _isOverdue(ActivityItem item) {
-    final status = (item.status ?? 'pending').toLowerCase();
-
-    if (status == 'completed' || status == 'cancelled') {
-      return false;
-    }
-
-    if (item.itemDate == null || item.itemDate!.trim().isEmpty) {
-      return false;
-    }
-
-    try {
-      final dateParts = item.itemDate!.trim().split('-');
-
-      final year = int.parse(dateParts[0]);
-      final month = int.parse(dateParts[1]);
-      final day = int.parse(dateParts[2].split('T').first);
-
-      int hour = 9;
-      int minute = 0;
-
-      if (item.itemTime != null && item.itemTime!.trim().isNotEmpty) {
-        final timeParts = item.itemTime!.trim().split(':');
-        hour = int.parse(timeParts[0]);
-        minute = int.parse(timeParts[1]);
-      }
-
-      return DateTime(year, month, day, hour, minute).isBefore(DateTime.now());
-    } catch (_) {
-      return false;
-    }
+    final status = (item.status ?? 'pending').trim().toLowerCase();
+    if (status == 'completed' || status == 'cancelled') return false;
+    final due = TypeNotificationDefaults.resolveDueDateTime(
+      itemDate: item.itemDate,
+      itemTime: item.itemTime,
+    );
+    return due?.isBefore(DateTime.now()) ?? false;
   }
 
   @override
@@ -453,19 +480,23 @@ class _ActivitiesScreenState extends State<ActivitiesScreen> {
     final filtered = _filteredActivities;
 
     return Scaffold(
-      backgroundColor: const Color(0xFFF8F9FA),
       appBar: AppBar(
         title: const Text(
           'Actividades y Agenda',
           style: TextStyle(fontWeight: FontWeight.bold, fontSize: 18),
         ),
-        backgroundColor: Colors.white,
+        backgroundColor: _colors.surface,
         elevation: 0.5,
         actions: [
           IconButton(
-            icon: const Icon(Icons.refresh, color: Colors.black87),
+            icon: const Icon(Icons.refresh),
             tooltip: 'Actualizar lista',
-            onPressed: _loadData,
+            onPressed: _loading ? null : _loadData,
+          ),
+          LightyearProfileButton(
+            onPressed: () => Navigator.of(context).push<void>(
+              MaterialPageRoute(builder: (_) => const UserProfileScreen()),
+            ),
           ),
         ],
       ),
@@ -477,36 +508,56 @@ class _ActivitiesScreenState extends State<ActivitiesScreen> {
           'Nuevo',
           style: TextStyle(fontWeight: FontWeight.bold),
         ),
-        onPressed: _openCreateDialog,
+        onPressed: _loading ? null : _openCreateDialog,
       ),
-      body: Column(
-        children: [
-          _buildFiltersPanel(),
-          Expanded(
-            child: _loading
-                ? const Center(child: CircularProgressIndicator())
-                : _error != null
-                ? _buildErrorState()
-                : filtered.isEmpty
-                ? _buildEmptyState()
-                : RefreshIndicator(
-                    onRefresh: _loadData,
-                    child: ListView.builder(
-                      padding: const EdgeInsets.fromLTRB(16, 12, 16, 80),
-                      itemCount: filtered.length,
-                      itemBuilder: (context, index) =>
-                          _buildActivityCard(filtered[index]),
+      body: Center(
+        child: ConstrainedBox(
+          constraints: const BoxConstraints(maxWidth: 960),
+          child: RefreshIndicator(
+            onRefresh: () async {
+              if (!_loading) await _loadData();
+            },
+            child: CustomScrollView(
+              physics: const AlwaysScrollableScrollPhysics(),
+              slivers: [
+                SliverToBoxAdapter(child: _buildFiltersPanel()),
+                if (_loading && _keepListVisible && filtered.isNotEmpty)
+                  const SliverToBoxAdapter(
+                    child: LinearProgressIndicator(semanticsLabel: 'Actualizando actividades'),
+                  ),
+                if ((_loading && !_keepListVisible) || _error != null || filtered.isEmpty)
+                  SliverFillRemaining(
+                    hasScrollBody: false,
+                    child: _loading
+                        ? const Center(child: CircularProgressIndicator())
+                        : _error != null
+                            ? _buildErrorState()
+                            : _buildEmptyState(),
+                  )
+                else
+                  SliverPadding(
+                    padding: const EdgeInsets.fromLTRB(16, 12, 16, 80),
+                    sliver: SliverList(
+                      delegate: SliverChildBuilderDelegate(
+                        (context, index) => IgnorePointer(
+                          ignoring: _loading,
+                          child: _buildActivityCard(filtered[index]),
+                        ),
+                        childCount: filtered.length,
+                      ),
                     ),
                   ),
+              ],
+            ),
           ),
-        ],
+        ),
       ),
     );
   }
 
   Widget _buildFiltersPanel() {
     return Container(
-      color: Colors.white,
+      color: _colors.surface,
       padding: const EdgeInsets.fromLTRB(16, 10, 16, 12),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
@@ -527,16 +578,22 @@ class _ActivitiesScreenState extends State<ActivitiesScreen> {
                         fontWeight: FontWeight.w600,
                       ),
                     ),
-                    style: const TextStyle(
+                    style: TextStyle(
                       fontSize: 13,
-                      color: Colors.black87,
+                      color: _colors.onSurface,
                       fontWeight: FontWeight.w600,
                     ),
                     items: [
                       const DropdownMenuItem<String?>(
                         value: null,
-                        child: Text('Todas las notas de voz (Global)'),
+                        child: Text('Todas las notas de voz'),
                       ),
+                      if (_selectedRecordingId != null &&
+                          !_recordings.any((rec) => rec.id == _selectedRecordingId))
+                        DropdownMenuItem<String?>(
+                          value: _selectedRecordingId,
+                          child: const Text('Nota seleccionada'),
+                        ),
                       ..._recordings.map(
                         (rec) => DropdownMenuItem<String?>(
                           value: rec.id,
@@ -547,14 +604,14 @@ class _ActivitiesScreenState extends State<ActivitiesScreen> {
                         ),
                       ),
                     ],
-                    onChanged: _onRecordingChanged,
+                    onChanged: _loading ? null : _onRecordingChanged,
                   ),
                 ),
               ),
               const SizedBox(width: 8),
               PopupMenuButton<String>(
                 tooltip: 'Ordenar por',
-                icon: const Icon(Icons.sort, size: 20, color: Colors.black54),
+                icon: const Icon(Icons.sort, size: 20),
                 onSelected: (val) => setState(() => _sortBy = val),
                 itemBuilder: (_) => [
                   CheckedPopupMenuItem(
@@ -577,82 +634,81 @@ class _ActivitiesScreenState extends State<ActivitiesScreen> {
             ],
           ),
           const Divider(height: 12),
-          SingleChildScrollView(
-            scrollDirection: Axis.horizontal,
-            child: Row(
-              children: [
-                _buildFilterChip(
-                  'Todos',
-                  'all',
-                  _selectedType == 'all',
-                  (v) => setState(() => _selectedType = v),
-                  Colors.black87,
-                ),
-                const SizedBox(width: 6),
-                _buildFilterChip(
-                  'Tareas',
-                  'task',
-                  _selectedType == 'task',
-                  (v) => setState(() => _selectedType = v),
-                  primaryPurple,
-                ),
-                const SizedBox(width: 6),
-                _buildFilterChip(
-                  'Recordatorios',
-                  'reminder',
-                  _selectedType == 'reminder',
-                  (v) => setState(() => _selectedType = v),
-                  reminderAmber,
-                ),
-                const SizedBox(width: 6),
-                _buildFilterChip(
-                  'Eventos',
-                  'event',
-                  _selectedType == 'event',
-                  (v) => setState(() => _selectedType = v),
-                  tertiaryBlue,
-                ),
-              ],
-            ),
+          Wrap(
+            spacing: 6,
+            runSpacing: 4,
+            children: [
+              _buildFilterChip(
+                'Todos',
+                'all',
+                _selectedType == 'all',
+                (v) => setState(() => _selectedType = v),
+                _colors.onSurface,
+              ),
+              _buildFilterChip(
+                'Tareas',
+                'task',
+                _selectedType == 'task',
+                (v) => setState(() => _selectedType = v),
+                primaryPurple,
+              ),
+              _buildFilterChip(
+                'Recordatorios',
+                'reminder',
+                _selectedType == 'reminder',
+                (v) => setState(() => _selectedType = v),
+                reminderAmber,
+              ),
+              _buildFilterChip(
+                'Eventos',
+                'event',
+                _selectedType == 'event',
+                (v) => setState(() => _selectedType = v),
+                tertiaryBlue,
+              ),
+            ],
           ),
           const SizedBox(height: 6),
-          SingleChildScrollView(
-            scrollDirection: Axis.horizontal,
-            child: Row(
-              children: [
-                _buildFilterChip(
-                  'Cualquier estado',
-                  'all',
-                  _selectedStatus == 'all',
-                  (v) => setState(() => _selectedStatus = v),
-                  Colors.blueGrey,
-                ),
-                const SizedBox(width: 6),
-                _buildFilterChip(
-                  'Pendientes',
-                  'pending',
-                  _selectedStatus == 'pending',
-                  (v) => setState(() => _selectedStatus = v),
-                  Colors.orange.shade800,
-                ),
-                const SizedBox(width: 6),
-                _buildFilterChip(
-                  'Completados',
-                  'completed',
-                  _selectedStatus == 'completed',
-                  (v) => setState(() => _selectedStatus = v),
-                  secondaryGreen,
-                ),
-                const SizedBox(width: 6),
-                _buildFilterChip(
-                  'Cancelados',
-                  'cancelled',
-                  _selectedStatus == 'cancelled',
-                  (v) => setState(() => _selectedStatus = v),
-                  Colors.red,
-                ),
-              ],
-            ),
+          Wrap(
+            spacing: 6,
+            runSpacing: 4,
+            children: [
+              _buildFilterChip(
+                'Cualquier estado',
+                'all',
+                _selectedStatus == 'all',
+                (v) => setState(() => _selectedStatus = v),
+                Colors.blueGrey,
+              ),
+              _buildFilterChip(
+                'Pendientes',
+                'pending',
+                _selectedStatus == 'pending',
+                (v) => setState(() => _selectedStatus = v),
+                Colors.orange.shade800,
+              ),
+              _buildFilterChip(
+                'Vencidas',
+                'overdue',
+                _selectedStatus == 'overdue',
+                (v) => setState(() => _selectedStatus = v),
+                _colors.error,
+              ),
+              _buildFilterChip(
+                'Completados',
+                'completed',
+                _selectedStatus == 'completed',
+                (v) => setState(() => _selectedStatus = v),
+                secondaryGreen,
+              ),
+              _buildFilterChip(
+                'Cancelados',
+                'cancelled',
+                _selectedStatus == 'cancelled',
+                (v) => setState(() => _selectedStatus = v),
+                Colors.red,
+              ),
+            ],
           ),
         ],
       ),
@@ -666,17 +722,21 @@ class _ActivitiesScreenState extends State<ActivitiesScreen> {
     ValueChanged<String> onSelected,
     Color activeColor,
   ) {
+    final accent = _colors.brightness == Brightness.dark
+        ? Color.lerp(activeColor, _colors.onSurface, 0.55)!
+        : activeColor;
     return ChoiceChip(
       label: Text(label),
       selected: isSelected,
+      showCheckmark: false,
       visualDensity: VisualDensity.compact,
-      selectedColor: activeColor.withValues(alpha: 0.15),
+      selectedColor: accent.withValues(alpha: 0.15),
       labelStyle: TextStyle(
-        color: isSelected ? activeColor : Colors.black87,
-        fontWeight: isSelected ? FontWeight.bold : FontWeight.normal,
+        color: isSelected ? accent : _colors.onSurface,
+        fontWeight: FontWeight.w600,
         fontSize: 11.5,
       ),
-      side: BorderSide(color: isSelected ? activeColor : Colors.grey.shade300),
+      side: BorderSide(color: isSelected ? activeColor : _colors.outlineVariant),
       onSelected: (_) => onSelected(value),
     );
   }
@@ -723,10 +783,10 @@ class _ActivitiesScreenState extends State<ActivitiesScreen> {
         ),
       ),
       color: isOverdue
-          ? const Color(0xFFFFF1F0)
+          ? _colors.errorContainer
           : isCompleted
-          ? const Color(0xFFFAFAFA)
-          : Colors.white,
+          ? _colors.surfaceContainerLow
+          : _colors.surfaceContainer,
       child: Padding(
         padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
         child: Row(
@@ -823,10 +883,10 @@ class _ActivitiesScreenState extends State<ActivitiesScreen> {
                         fontSize: 15,
                         fontWeight: FontWeight.bold,
                         color: isCompleted
-                            ? Colors.grey
+                            ? _colors.onSurfaceVariant
                             : isOverdue
-                            ? Colors.red.shade900
-                            : Colors.black87,
+                            ? _colors.onErrorContainer
+                            : _colors.onSurface,
                         decoration: isCompleted
                             ? TextDecoration.lineThrough
                             : null,
@@ -842,7 +902,6 @@ class _ActivitiesScreenState extends State<ActivitiesScreen> {
                         overflow: TextOverflow.ellipsis,
                         style: const TextStyle(
                           fontSize: 12.5,
-                          color: Colors.black54,
                         ),
                       ),
                     ],
@@ -939,29 +998,52 @@ class _ActivitiesScreenState extends State<ActivitiesScreen> {
   }
 
   Widget _buildEmptyState() {
+    final hasFilters = _selectedRecordingId != null ||
+        _selectedType != 'all' || _selectedStatus != 'all';
     return Center(
       child: Padding(
-        padding: const EdgeInsets.all(32),
-        child: Column(
-          mainAxisAlignment: MainAxisAlignment.center,
-          children: [
-            Icon(
-              Icons.event_available_outlined,
-              size: 64,
-              color: Colors.grey.shade400,
+        padding: const EdgeInsets.fromLTRB(20, 16, 20, 84),
+        child: ConstrainedBox(
+          constraints: const BoxConstraints(maxWidth: 520),
+          child: Card(
+            child: Padding(
+              padding: const EdgeInsets.all(24),
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  LightyearEmblem(
+                    icon: hasFilters ? Icons.search_rounded : Icons.rocket_launch_rounded,
+                  ),
+                  const SizedBox(height: 12),
+                  Text(
+                    hasFilters ? 'Sin resultados' : 'Aún no hay actividades',
+                    textAlign: TextAlign.center,
+                    style: Theme.of(context).textTheme.titleLarge,
+                  ),
+                  const SizedBox(height: 8),
+                  Text(
+                    hasFilters
+                        ? 'No hay actividades que coincidan con los filtros.'
+                        : 'Crea una actividad aquí o dicta una nota de voz.',
+                    textAlign: TextAlign.center,
+                  ),
+                  if (hasFilters) ...[
+                    const SizedBox(height: 12),
+                    OutlinedButton(
+                      onPressed: () {
+                        setState(() {
+                          _selectedType = 'all';
+                          _selectedStatus = 'all';
+                        });
+                        if (_selectedRecordingId != null) _onRecordingChanged(null);
+                      },
+                      child: const Text('Limpiar filtros'),
+                    ),
+                  ],
+                ],
+              ),
             ),
-            const SizedBox(height: 16),
-            const Text(
-              'No hay actividades que coincidan',
-              style: TextStyle(fontSize: 16, fontWeight: FontWeight.bold),
-            ),
-            const SizedBox(height: 8),
-            const Text(
-              'Prueba cambiar los filtros de estado, tipo o nota de voz, o crea un nuevo elemento manualmente.',
-              textAlign: TextAlign.center,
-              style: TextStyle(color: Colors.grey, fontSize: 13),
-            ),
-          ],
+          ),
         ),
       ),
     );

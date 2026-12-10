@@ -27,9 +27,11 @@ class ActivitiesApiService {
     };
   }
 
-  Future<List<RecordingItem>> getRecordings() async {
+  Future<List<RecordingItem>> getRecordings({bool includePending = false}) async {
     final response = await http.get(
-      Uri.parse('$_base/voice/recordings'),
+      Uri.parse('$_base/voice/recordings').replace(
+        queryParameters: includePending ? {'include_pending': 'true'} : null,
+      ),
       headers: _headers,
     );
     final data = json.decode(utf8.decode(response.bodyBytes));
@@ -41,6 +43,60 @@ class ActivitiesApiService {
     return (data['recordings'] as List)
         .map((e) => RecordingItem.fromJson(e as Map<String, dynamic>))
         .toList();
+  }
+
+  Future<({int activities, int notices})> previewRecordingDeletion(String id) async {
+    final encoded = Uri.encodeComponent(id);
+    final response = await http.get(
+      Uri.parse('$_base/voice/recordings/$encoded/deletion-preview'),
+      headers: _headers,
+    ).timeout(const Duration(seconds: 20));
+    if (response.statusCode != 200) {
+      throw Exception('No se pudieron consultar las cantidades.');
+    }
+    final body = jsonDecode(utf8.decode(response.bodyBytes)) as Map<String, dynamic>;
+    return (activities: body['activities'] as int, notices: body['notices'] as int);
+  }
+
+  Future<bool> deleteRecording(
+    String id, {
+    ({int activities, int notices})? deleteAll,
+  }) async {
+    final encoded = Uri.encodeComponent(id);
+    final url = Uri.parse('$_base/voice/recordings/$encoded').replace(
+      queryParameters: deleteAll == null ? null : {
+        'delete_activities': 'true',
+        'expected_activities': deleteAll.activities.toString(),
+        'expected_notices': deleteAll.notices.toString(),
+      },
+    );
+    final response = await http.delete(url, headers: _headers)
+        .timeout(const Duration(seconds: 30));
+    if (response.statusCode == 409 && deleteAll != null) {
+      throw const RecordingDeletionConflict();
+    }
+    if (response.statusCode != 200 && response.statusCode != 202) {
+      throw Exception('No se pudo confirmar el borrado.');
+    }
+    final body = jsonDecode(utf8.decode(response.bodyBytes)) as Map<String, dynamic>;
+    for (final id in (body['deleted_item_ids'] as List).whereType<String>()) {
+      _reminders.cancelReminders(id);
+    }
+    return body['completed'] == true;
+  }
+
+  Future<String> updateRecordingTranscript(String recordingId, String transcript) async {
+    final id = Uri.encodeComponent(recordingId);
+    final response = await http.patch(
+      Uri.parse('$_base/voice/recordings/$id/transcript'),
+      headers: _headers,
+      body: jsonEncode({'transcript': transcript}),
+    ).timeout(const Duration(seconds: 20));
+    if (response.statusCode != 200) {
+      throw Exception('No se pudo confirmar la actualización.');
+    }
+    final body = jsonDecode(utf8.decode(response.bodyBytes)) as Map<String, dynamic>;
+    return body['transcript'] as String;
   }
 
   Future<String> getRecordingAudioUrl(String recordingId) async {
@@ -66,7 +122,8 @@ class ActivitiesApiService {
       url += '?recording_id=${Uri.encodeQueryComponent(recordingId)}';
     }
 
-    final response = await http.get(Uri.parse(url), headers: _headers);
+    final response = await http.get(Uri.parse(url), headers: _headers)
+        .timeout(const Duration(seconds: 20));
     final data = json.decode(utf8.decode(response.bodyBytes));
     if (response.statusCode != 200) {
       throw Exception(
@@ -367,4 +424,9 @@ class ActivitiesApiService {
       data is Map && data['detail'] != null
       ? data['detail'].toString()
       : fallback;
+}
+
+
+class RecordingDeletionConflict implements Exception {
+  const RecordingDeletionConflict();
 }

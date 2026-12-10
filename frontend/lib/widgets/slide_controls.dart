@@ -1,10 +1,10 @@
 import 'package:flutter/material.dart';
-import 'package:vibration/vibration.dart'; 
+import 'package:vibration/vibration.dart';
 
 /// Componente visual interactivo que permite confirmar o cancelar una grabación.
-/// 
+///
 /// Utiliza un [GestureDetector] montado sobre un [Transform.translate] para calcular
-/// matemáticamente el desplazamiento (Drag). Implementa una interpolación de color dinámico 
+/// matemáticamente el desplazamiento (Drag). Implementa una interpolación de color dinámico
 /// (de morado a rojo o verde) y dispara retroalimentación háptica nativa (mediante
 /// el paquete 'vibration') al cruzar el umbral del 75% del contenedor.
 class SlideControls extends StatefulWidget {
@@ -29,7 +29,7 @@ class _SlideControlsState extends State<SlideControls> {
   void _onDragUpdate(DragUpdateDetails details, double maxDrag) {
     setState(() {
       _dragPosition += details.delta.dx;
-      
+
       if (_dragPosition < -maxDrag) _dragPosition = -maxDrag;
       if (_dragPosition > maxDrag) _dragPosition = maxDrag;
     });
@@ -40,7 +40,7 @@ class _SlideControlsState extends State<SlideControls> {
     if (_dragPosition.abs() >= threshold) {
       if (!_hapticPlayed) {
         // Fuerza al hardware a vibrar durante 80 milisegundos
-        Vibration.vibrate(duration: 80); 
+        Vibration.vibrate(duration: 80);
         _hapticPlayed = true;
       }
     } else {
@@ -50,13 +50,13 @@ class _SlideControlsState extends State<SlideControls> {
 
   void _onDragEnd(DragEndDetails details, double maxDrag) {
     final threshold = maxDrag * 0.75;
-    
+
     if (_dragPosition < -threshold) {
       widget.onCancel();
     } else if (_dragPosition > threshold) {
       widget.onStopAndSave();
     }
-    
+
     setState(() {
       _dragPosition = 0.0;
       _hapticPlayed = false; // Reiniciar para la siguiente grabación
@@ -65,30 +65,49 @@ class _SlideControlsState extends State<SlideControls> {
 
   @override
   Widget build(BuildContext context) {
-    const Color primaryPurple = Color(0xFF5C4EE5);
-    const Color cancelRed = Colors.redAccent;
-    const Color confirmGreen = Color(0xFF2ECC71);
+    final colors = Theme.of(context).colorScheme;
+    final primary = colors.primary;
+    final cancel = colors.error;
+    final confirm = colors.tertiary;
 
     return LayoutBuilder(
       builder: (context, constraints) {
         final double maxWidth = constraints.maxWidth;
-        final double maxDrag = (maxWidth - _buttonWidth) / 2 - 6;
+        if (maxWidth < 210) {
+          return Wrap(
+            alignment: WrapAlignment.center,
+            spacing: 8,
+            children: [
+              IconButton(
+                tooltip: 'Cancelar',
+                onPressed: widget.onCancel,
+                icon: Icon(Icons.close, color: cancel),
+              ),
+              FilledButton.icon(
+                onPressed: widget.onStopAndSave,
+                icon: const Icon(Icons.check),
+                label: const Text('Terminar'),
+              ),
+            ],
+          );
+        }
+        final maxDrag = (maxWidth - _buttonWidth) / 2 - 6;
+        final position = _dragPosition.clamp(-maxDrag, maxDrag).toDouble();
+        final progress = (position.abs() / maxDrag).clamp(0.0, 1.0).toDouble();
 
-        double progress = (_dragPosition.abs() / maxDrag).clamp(0.0, 1.0);
-        
-        Color? buttonColor = primaryPurple;
+        Color? buttonColor = primary;
         if (_dragPosition < 0) {
-          buttonColor = Color.lerp(primaryPurple, cancelRed, progress);
+          buttonColor = Color.lerp(primary, cancel, progress);
         } else if (_dragPosition > 0) {
-          buttonColor = Color.lerp(primaryPurple, confirmGreen, progress);
+          buttonColor = Color.lerp(primary, confirm, progress);
         }
 
         return Container(
           height: 80,
           decoration: BoxDecoration(
-            color: Colors.grey.shade100,
+            color: colors.surfaceContainerHigh,
             borderRadius: BorderRadius.circular(40),
-            border: Border.all(color: Colors.grey.shade300, width: 1),
+            border: Border.all(color: colors.outlineVariant, width: 1),
           ),
           child: Stack(
             alignment: Alignment.center,
@@ -98,31 +117,29 @@ class _SlideControlsState extends State<SlideControls> {
                 mainAxisAlignment: MainAxisAlignment.spaceBetween,
                 crossAxisAlignment: CrossAxisAlignment.stretch, // Expande los botones a toda la altura (80px)
                 children: [
-                  GestureDetector(
-                    onTap: widget.onCancel,
-                    behavior: HitTestBehavior.opaque, // Asegura que detecte clics en todo el recuadro, no solo en el icono
-                    child: const Padding(
-                      padding: EdgeInsets.symmetric(horizontal: 24),
-                      child: Icon(Icons.close, color: cancelRed, size: 28),
-                    ),
+                  IconButton(
+                    tooltip: 'Cancelar',
+                    onPressed: widget.onCancel,
+                    icon: Icon(Icons.close, color: cancel, size: 28),
                   ),
-                  GestureDetector(
-                    onTap: widget.onStopAndSave,
-                    behavior: HitTestBehavior.opaque,
-                    child: const Padding(
-                      padding: EdgeInsets.symmetric(horizontal: 24),
-                      child: Icon(Icons.check, color: confirmGreen, size: 28),
-                    ),
+                  IconButton(
+                    tooltip: 'Terminar',
+                    onPressed: widget.onStopAndSave,
+                    icon: Icon(Icons.check, color: confirm, size: 28),
                   ),
                 ],
               ),
-              
+
               // --- BOTÓN DESLIZABLE CENTRAL ---
               Transform.translate(
-                offset: Offset(_dragPosition, 0),
+                offset: Offset(position, 0),
                 child: GestureDetector(
                   onHorizontalDragUpdate: (details) => _onDragUpdate(details, maxDrag),
                   onHorizontalDragEnd: (details) => _onDragEnd(details, maxDrag),
+                  onHorizontalDragCancel: () => setState(() {
+                    _dragPosition = 0;
+                    _hapticPlayed = false;
+                  }),
                   child: Container(
                     width: _buttonWidth,
                     height: _buttonWidth,

@@ -1,5 +1,8 @@
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
+
 import '../services/auth_service.dart';
+import '../widgets/lightyear_auth_layout.dart';
 import 'home_screen.dart';
 import 'register_screen.dart';
 
@@ -12,37 +15,33 @@ class LoginScreen extends StatefulWidget {
 
 class _LoginScreenState extends State<LoginScreen> {
   final _formKey = GlobalKey<FormState>();
-  final _emailController = TextEditingController();
-  final _passwordController = TextEditingController();
-  final AuthService _authService = AuthService();
-
+  final _email = TextEditingController();
+  final _password = TextEditingController();
+  final _authService = AuthService();
   bool _loading = false;
-  bool _obscurePassword = true;
+  bool _obscure = true;
+  String? _error;
 
   Future<void> _login() async {
-    if (!_formKey.currentState!.validate()) return;
-    setState(() => _loading = true);
-
+    if (_loading || !_formKey.currentState!.validate()) return;
+    FocusScope.of(context).unfocus();
+    setState(() {
+      _loading = true;
+      _error = null;
+    });
     try {
       await _authService.signIn(
-        email: _emailController.text,
-        password: _passwordController.text,
+        email: _email.text,
+        password: _password.text,
       );
-
       if (!mounted) return;
+      TextInput.finishAutofillContext();
       Navigator.of(context).pushReplacement(
-        MaterialPageRoute(builder: (_) => const HomeScreen()),
+        MaterialPageRoute<void>(builder: (_) => const HomeScreen()),
       );
-    } catch (e) {
+    } catch (_) {
       if (!mounted) return;
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(
-          content: Text(
-            e.toString().replaceFirst('Exception: ', '').replaceFirst('AuthException: ', ''),
-          ),
-          backgroundColor: Colors.red.shade700,
-        ),
-      );
+      setState(() => _error = 'No pudimos iniciar sesión. Revisa tu correo, contraseña y conexión antes de volver a intentarlo.');
     } finally {
       if (mounted) setState(() => _loading = false);
     }
@@ -50,97 +49,95 @@ class _LoginScreenState extends State<LoginScreen> {
 
   @override
   void dispose() {
-    _emailController.dispose();
-    _passwordController.dispose();
+    _email.dispose();
+    _password.dispose();
     super.dispose();
   }
 
   @override
   Widget build(BuildContext context) {
-    return Scaffold(
-      body: Center(
-        child: SingleChildScrollView(
-          padding: const EdgeInsets.all(24.0),
-          child: ConstrainedBox(
-            constraints: const BoxConstraints(maxWidth: 400),
-            child: Form(
-              key: _formKey,
-              child: Column(
-                mainAxisAlignment: MainAxisAlignment.center,
-                crossAxisAlignment: CrossAxisAlignment.stretch,
+    return LightyearAuthLayout(
+      title: 'Iniciar sesión',
+      busy: _loading,
+      child: AutofillGroup(
+        onDisposeAction: AutofillContextAction.cancel,
+        child: Form(
+          key: _formKey,
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              TextFormField(
+                controller: _email,
+                enabled: !_loading,
+                keyboardType: TextInputType.emailAddress,
+                textInputAction: TextInputAction.next,
+                autocorrect: false,
+                autofillHints: const [AutofillHints.username],
+                decoration: const InputDecoration(
+                  labelText: 'Correo electrónico',
+                  prefixIcon: Icon(Icons.email_outlined),
+                  border: OutlineInputBorder(),
+                ),
+                validator: (value) =>
+                    value == null || !value.trim().contains('@')
+                        ? 'Escribe un correo válido'
+                        : null,
+              ),
+              const SizedBox(height: 14),
+              TextFormField(
+                controller: _password,
+                enabled: !_loading,
+                obscureText: _obscure,
+                autocorrect: false,
+                enableSuggestions: false,
+                autofillHints: const [AutofillHints.password],
+                textInputAction: TextInputAction.done,
+                onFieldSubmitted: (_) => _login(),
+                decoration: InputDecoration(
+                  labelText: 'Contraseña',
+                  prefixIcon: const Icon(Icons.lock_outline),
+                  border: const OutlineInputBorder(),
+                  suffixIcon: IconButton(
+                    tooltip: _obscure ? 'Mostrar contraseña' : 'Ocultar contraseña',
+                    icon: Icon(
+                      _obscure ? Icons.visibility_outlined : Icons.visibility_off_outlined,
+                    ),
+                    onPressed: _loading ? null : () => setState(() => _obscure = !_obscure),
+                  ),
+                ),
+                validator: (value) => value == null || value.isEmpty
+                  ? 'Escribe tu contraseña'
+                  : null,
+              ),
+              if (_error != null) ...[
+                const SizedBox(height: 12),
+                LightyearAuthError(_error!),
+              ],
+              const SizedBox(height: 18),
+              FilledButton(
+                onPressed: _loading ? null : _login,
+                style: FilledButton.styleFrom(
+                  minimumSize: const Size(0, 48),
+                ),
+                child: Text(_loading ? 'Iniciando sesión…' : 'Iniciar sesión'),
+              ),
+              const SizedBox(height: 10),
+              Wrap(
+                alignment: WrapAlignment.center,
+                crossAxisAlignment: WrapCrossAlignment.center,
                 children: [
-                  const Icon(Icons.rocket_launch, size: 72, color: Color(0xFF5C4EE5)),
-                  const SizedBox(height: 16),
-                  const Text(
-                    'Bitácora Lightyear',
-                    textAlign: TextAlign.center,
-                    style: TextStyle(fontSize: 26, fontWeight: FontWeight.bold),
-                  ),
-                  const SizedBox(height: 32),
-                  TextFormField(
-                    controller: _emailController,
-                    keyboardType: TextInputType.emailAddress,
-                    decoration: const InputDecoration(
-                      labelText: 'Correo electrónico',
-                      prefixIcon: Icon(Icons.email_outlined),
-                      border: OutlineInputBorder(),
-                    ),
-                    validator: (v) => v == null || !v.contains('@')
-                        ? 'Ingresa un correo válido'
-                        : null,
-                  ),
-                  const SizedBox(height: 16),
-                  TextFormField(
-                    controller: _passwordController,
-                    obscureText: _obscurePassword,
-                    decoration: InputDecoration(
-                      labelText: 'Contraseña',
-                      prefixIcon: const Icon(Icons.lock_outline),
-                      border: const OutlineInputBorder(),
-                      suffixIcon: IconButton(
-                        icon: Icon(
-                          _obscurePassword
-                              ? Icons.visibility
-                              : Icons.visibility_off,
+                  const Text('¿Es tu primera vez?', textAlign: TextAlign.center),
+                  TextButton(
+                    onPressed: _loading
+                        ? null
+                        : () => Navigator.of(context).push<void>(
+                          MaterialPageRoute(builder: (_) => const RegisterScreen()),
                         ),
-                        onPressed: () =>
-                            setState(() => _obscurePassword = !_obscurePassword),
-                      ),
-                    ),
-                    validator: (v) => v == null || v.length < 6
-                        ? 'Ingresa tu contraseña'
-                        : null,
-                  ),
-                  const SizedBox(height: 24),
-                  FilledButton(
-                    onPressed: _loading ? null : _login,
-                    child: Padding(
-                      padding: const EdgeInsets.all(12),
-                      child: _loading
-                          ? const CircularProgressIndicator(color: Colors.white)
-                          : const Text('Iniciar Sesión', style: TextStyle(fontSize: 16)),
-                    ),
-                  ),
-                  const SizedBox(height: 16),
-                  Row(
-                    mainAxisAlignment: MainAxisAlignment.center,
-                    children: [
-                      const Text('¿No tienes cuenta?'),
-                      TextButton(
-                        onPressed: () {
-                          Navigator.of(context).push(
-                            MaterialPageRoute(
-                              builder: (_) => const RegisterScreen(),
-                            ),
-                          );
-                        },
-                        child: const Text('Regístrate'),
-                      ),
-                    ],
+                    child: const Text('Crea una cuenta'),
                   ),
                 ],
               ),
-            ),
+            ],
           ),
         ),
       ),

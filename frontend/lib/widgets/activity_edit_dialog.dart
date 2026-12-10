@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 import '../models/notification_preferences.dart';
+import 'lightyear_orbit.dart';
 
 /// Datos mostrados y editados en el diálogo de creación o edición de actividad.
 class ActivityDialogData {
@@ -11,6 +12,7 @@ class ActivityDialogData {
   final String? time;
   final String status;
   final List<int>? notificationOffsets;
+  final bool isNew;
 
   ActivityDialogData({
     required this.title,
@@ -21,6 +23,7 @@ class ActivityDialogData {
     this.time,
     required this.status,
     this.notificationOffsets,
+    this.isNew = false,
   });
 
   factory ActivityDialogData.empty({
@@ -36,6 +39,7 @@ class ActivityDialogData {
       time: null,
       status: 'pending',
       notificationOffsets: defaultOffsets,
+      isNew: true,
     );
   }
 }
@@ -58,6 +62,9 @@ class ActivityEditDialog extends StatefulWidget {
 
 class _ActivityEditDialogState extends State<ActivityEditDialog> {
   final _formKey = GlobalKey<FormState>();
+  final _titleFieldKey = GlobalKey<FormFieldState<String>>();
+  bool _offsetsEdited = false;
+  String? _offsetError;
 
   late final TextEditingController _titleController;
   late final TextEditingController _descController;
@@ -115,6 +122,8 @@ class _ActivityEditDialogState extends State<ActivityEditDialog> {
     if (minutes < 0) return;
     if (_selectedOffsets.contains(minutes)) return;
     setState(() {
+      _offsetsEdited = true;
+      _offsetError = null;
       _selectedOffsets.add(minutes);
       _selectedOffsets.sort((a, b) => b.compareTo(a));
     });
@@ -122,13 +131,23 @@ class _ActivityEditDialogState extends State<ActivityEditDialog> {
 
   void _addCustomOffset() {
     final raw = int.tryParse(_customAmountController.text.trim());
-    if (raw == null || raw < 0) return;
+    if (raw == null ||
+        raw < 0 ||
+        raw > 2147483647 ~/ _selectedUnit.minutesMultiplier) {
+      setState(() => _offsetError = 'Escribe un número entero válido, desde cero.');
+      return;
+    }
     final offset = NotificationOffset.fromValue(raw, _selectedUnit);
+    if (_selectedOffsets.contains(offset.minutes)) {
+      setState(() => _offsetError = 'Ya agregaste un aviso con esa anticipación.');
+      return;
+    }
     _addOffsetMinutes(offset.minutes);
   }
 
   void _removeOffset(int minutes) {
     setState(() {
+      _offsetsEdited = true;
       _selectedOffsets.remove(minutes);
     });
   }
@@ -144,11 +163,13 @@ class _ActivityEditDialogState extends State<ActivityEditDialog> {
     final picked = await showDatePicker(
       context: context,
       initialDate: initial,
-      firstDate: DateTime(2020),
-      lastDate: DateTime(2035),
+      firstDate: initial.year < 2020 ? DateTime(initial.year) : DateTime(2020),
+      lastDate: initial.year >= 2035
+          ? DateTime(initial.year, 12, 31)
+          : DateTime(2035, 12, 31),
     );
 
-    if (picked != null) {
+    if (picked != null && mounted) {
       final m = picked.month.toString().padLeft(2, '0');
       final d = picked.day.toString().padLeft(2, '0');
       setState(() {
@@ -159,12 +180,13 @@ class _ActivityEditDialogState extends State<ActivityEditDialog> {
 
   Future<void> _pickTime() async {
     TimeOfDay initial = TimeOfDay.now();
-    if (_selectedTime != null && _selectedTime!.isNotEmpty) {
-      final parts = _selectedTime!.split(':');
-      if (parts.length == 2) {
-        final h = int.tryParse(parts[0]) ?? 12;
-        final m = int.tryParse(parts[1]) ?? 0;
-        initial = TimeOfDay(hour: h, minute: m);
+    final parts = _selectedTime?.split(':');
+    if (parts != null && parts.length >= 2) {
+      final hour = int.tryParse(parts[0]);
+      final minute = int.tryParse(parts[1]);
+      if (hour != null && hour >= 0 && hour < 24 &&
+          minute != null && minute >= 0 && minute < 60) {
+        initial = TimeOfDay(hour: hour, minute: minute);
       }
     }
 
@@ -173,7 +195,7 @@ class _ActivityEditDialogState extends State<ActivityEditDialog> {
       initialTime: initial,
     );
 
-    if (picked != null) {
+    if (picked != null && mounted) {
       final h = picked.hour.toString().padLeft(2, '0');
       final m = picked.minute.toString().padLeft(2, '0');
       setState(() {
@@ -183,7 +205,13 @@ class _ActivityEditDialogState extends State<ActivityEditDialog> {
   }
 
   void _save() {
-    if (!_formKey.currentState!.validate()) return;
+    if (!_formKey.currentState!.validate()) {
+      final field = _titleFieldKey.currentContext;
+      if (field != null) {
+        Scrollable.ensureVisible(field, alignment: 0.15);
+      }
+      return;
+    }
 
     final newTitle = _titleController.text.trim();
     if (newTitle.isEmpty) return;
@@ -202,467 +230,382 @@ class _ActivityEditDialogState extends State<ActivityEditDialog> {
     });
   }
 
-  @override
-  Widget build(BuildContext context) {
-    return AlertDialog(
-      insetPadding: const EdgeInsets.symmetric(horizontal: 16, vertical: 24),
-      constraints: const BoxConstraints(maxWidth: 480),
-      backgroundColor: Colors.white,
-      surfaceTintColor: Colors.transparent,
-      shape: RoundedRectangleBorder(
-        borderRadius: BorderRadius.circular(20),
-      ),
-      title: Row(
-        children: [
-          Icon(
-            _getTypeIcon(),
-            color: widget.primaryColor,
-            size: 26,
-          ),
-          const SizedBox(width: 10),
-          const Text(
-            'Editar elemento',
-            style: TextStyle(fontSize: 19, fontWeight: FontWeight.bold),
-          ),
-        ],
-      ),
-      content: SingleChildScrollView(
-        child: SizedBox(
-          width: double.maxFinite,
-          child: Form(
-            key: _formKey,
-            child: Column(
-              mainAxisSize: MainAxisSize.min,
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                const Text(
-                  'Tipo de elemento',
-                  style: TextStyle(
-                    fontSize: 12,
-                    fontWeight: FontWeight.bold,
-                    color: Colors.grey,
-                  ),
-                ),
-                const SizedBox(height: 6),
-                DropdownButtonFormField<String>(
-                  value: _selectedType,
-                  isExpanded: true,
-                  decoration: InputDecoration(
-                    border: OutlineInputBorder(
-                      borderRadius: BorderRadius.circular(12),
-                    ),
-                    contentPadding: const EdgeInsets.symmetric(
-                      horizontal: 12,
-                      vertical: 10,
-                    ),
-                  ),
-                  items: const [
-                    DropdownMenuItem(
-                      value: 'task',
-                      child: Text('Tarea (actividad a realizar)'),
-                    ),
-                    DropdownMenuItem(
-                      value: 'reminder',
-                      child: Text('Recordatorio (información a tener presente)'),
-                    ),
-                    DropdownMenuItem(
-                      value: 'event',
-                      child: Text('Evento (cita, reunión o actividad)'),
-                    ),
-                  ],
-                  onChanged: (val) {
-                    if (val != null) {
-                      setState(() {
-                        _selectedType = val;
-                        if (_selectedType != 'task') {
-                          _selectedPriority = null;
-                        }
-                        if (widget.item.notificationOffsets == null) {
-                          final defaults =
-                              widget.typeDefaults ?? TypeNotificationDefaults();
-                          _selectedOffsets = List<int>.from(
-                            defaults.offsetsForType(_selectedType),
-                          )..sort((a, b) => b.compareTo(a));
-                        }
-                      });
-                    }
-                  },
-                ),
-                const SizedBox(height: 14),
+  InputDecoration _field(String label) => InputDecoration(
+    labelText: label,
+    border: const OutlineInputBorder(),
+  );
 
-                const Text(
-                  'Título',
-                  style: TextStyle(
-                    fontSize: 12,
-                    fontWeight: FontWeight.bold,
-                    color: Colors.grey,
-                  ),
-                ),
-                const SizedBox(height: 6),
-                TextFormField(
-                  controller: _titleController,
-                  decoration: InputDecoration(
-                    hintText: 'Título breve',
-                    border: OutlineInputBorder(
-                      borderRadius: BorderRadius.circular(12),
-                    ),
-                    contentPadding: const EdgeInsets.symmetric(
-                      horizontal: 14,
-                      vertical: 10,
-                    ),
-                  ),
-                  validator: (value) => value == null || value.trim().isEmpty
-                      ? 'El título es obligatorio'
-                      : null,
-                ),
-                const SizedBox(height: 14),
-
-                const Text(
-                  'Descripción',
-                  style: TextStyle(
-                    fontSize: 12,
-                    fontWeight: FontWeight.bold,
-                    color: Colors.grey,
-                  ),
-                ),
-                const SizedBox(height: 6),
-                TextFormField(
-                  controller: _descController,
-                  maxLines: 2,
-                  decoration: InputDecoration(
-                    hintText: 'Detalles relevantes de la transcripción',
-                    border: OutlineInputBorder(
-                      borderRadius: BorderRadius.circular(12),
-                    ),
-                    contentPadding: const EdgeInsets.symmetric(
-                      horizontal: 14,
-                      vertical: 10,
-                    ),
-                  ),
-                ),
-                const SizedBox(height: 14),
-
-                if (_selectedType == 'task') ...[
-                  const Text(
-                    'Prioridad',
-                    style: TextStyle(
-                      fontSize: 12,
-                      fontWeight: FontWeight.bold,
-                      color: Colors.grey,
-                    ),
-                  ),
-                  const SizedBox(height: 6),
-                  DropdownButtonFormField<String?>(
-                    value: ['high', 'medium', 'low'].contains(_selectedPriority)
-                        ? _selectedPriority
-                        : null,
-                    decoration: InputDecoration(
-                      border: OutlineInputBorder(
-                        borderRadius: BorderRadius.circular(12),
-                      ),
-                      contentPadding: const EdgeInsets.symmetric(
-                        horizontal: 14,
-                        vertical: 10,
-                      ),
-                    ),
-                    items: const [
-                      DropdownMenuItem(
-                        value: null,
-                        child: Text('Sin prioridad definida'),
-                      ),
-                      DropdownMenuItem(
-                        value: 'high',
-                        child: Text('Alta (urgente)'),
-                      ),
-                      DropdownMenuItem(
-                        value: 'medium',
-                        child: Text('Media'),
-                      ),
-                      DropdownMenuItem(
-                        value: 'low',
-                        child: Text('Baja (no urge)'),
-                      ),
-                    ],
-                    onChanged: (val) => setState(() => _selectedPriority = val),
-                  ),
-                  const SizedBox(height: 14),
-                ],
-
-                const Text(
-                  'Fecha',
-                  style: TextStyle(
-                    fontSize: 12,
-                    fontWeight: FontWeight.bold,
-                    color: Colors.grey,
-                  ),
-                ),
-                const SizedBox(height: 6),
-                Row(
-                  children: [
-                    Expanded(
-                      child: OutlinedButton.icon(
-                        style: OutlinedButton.styleFrom(
-                          shape: RoundedRectangleBorder(
-                            borderRadius: BorderRadius.circular(12),
-                          ),
-                          padding: const EdgeInsets.symmetric(
-                            vertical: 12,
-                            horizontal: 10,
-                          ),
-                        ),
-                        icon: const Icon(Icons.calendar_today, size: 18),
-                        label: Text(
-                          _selectedDate ?? 'Sin fecha asignada',
-                          style: TextStyle(
-                            color: _selectedDate != null
-                                ? Colors.black87
-                                : Colors.grey,
-                            fontSize: 13,
-                          ),
-                        ),
-                        onPressed: _pickDate,
-                      ),
-                    ),
-                    if (_selectedDate != null) ...[
-                      const SizedBox(width: 8),
-                      IconButton(
-                        icon: const Icon(Icons.clear, color: Colors.red),
-                        tooltip: 'Borrar fecha',
-                        onPressed: () => setState(() => _selectedDate = null),
-                      ),
-                    ],
-                  ],
-                ),
-                const SizedBox(height: 14),
-
-                const Text(
-                  'Hora',
-                  style: TextStyle(
-                    fontSize: 12,
-                    fontWeight: FontWeight.bold,
-                    color: Colors.grey,
-                  ),
-                ),
-                const SizedBox(height: 6),
-                Row(
-                  children: [
-                    Expanded(
-                      child: OutlinedButton.icon(
-                        style: OutlinedButton.styleFrom(
-                          shape: RoundedRectangleBorder(
-                            borderRadius: BorderRadius.circular(12),
-                          ),
-                          padding: const EdgeInsets.symmetric(
-                            vertical: 12,
-                            horizontal: 10,
-                          ),
-                        ),
-                        icon: const Icon(Icons.access_time, size: 18),
-                        label: Text(
-                          _selectedTime ?? 'Sin hora asignada (09:00 por defecto)',
-                          style: TextStyle(
-                            color: _selectedTime != null
-                                ? Colors.black87
-                                : Colors.grey,
-                            fontSize: 13,
-                          ),
-                        ),
-                        onPressed: _pickTime,
-                      ),
-                    ),
-                    if (_selectedTime != null) ...[
-                      const SizedBox(width: 8),
-                      IconButton(
-                        icon: const Icon(Icons.clear, color: Colors.red),
-                        tooltip: 'Borrar hora',
-                        onPressed: () => setState(() => _selectedTime = null),
-                      ),
-                    ],
-                  ],
-                ),
-                const SizedBox(height: 14),
-
-                // Selector de anticipaciones en minutos, horas o días para esta actividad.
-                const Text(
-                  'Notificaciones de esta actividad',
-                  style: TextStyle(
-                    fontSize: 12,
-                    fontWeight: FontWeight.bold,
-                    color: Colors.grey,
-                  ),
-                ),
-                const SizedBox(height: 6),
-                Wrap(
-                  spacing: 6,
-                  runSpacing: 6,
-                  children: _selectedOffsets.map((min) {
-                    return Chip(
-                      label: Text(
-                        NotificationOffset(min).formatLabel(),
-                        style: const TextStyle(fontSize: 12),
-                      ),
-                      onDeleted: () => _removeOffset(min),
-                    );
-                  }).toList(),
-                ),
-                const SizedBox(height: 8),
-                Wrap(
-                  spacing: 6,
-                  runSpacing: 6,
-                  children: [
-                    ActionChip(
-                      label: const Text('+ 1 sem', style: TextStyle(fontSize: 11)),
-                      onPressed: () => _addOffsetMinutes(10080),
-                    ),
-                    ActionChip(
-                      label: const Text('+ 2 días', style: TextStyle(fontSize: 11)),
-                      onPressed: () => _addOffsetMinutes(2880),
-                    ),
-                    ActionChip(
-                      label: const Text('+ 1 día', style: TextStyle(fontSize: 11)),
-                      onPressed: () => _addOffsetMinutes(1440),
-                    ),
-                    ActionChip(
-                      label: const Text('+ 1 hora', style: TextStyle(fontSize: 11)),
-                      onPressed: () => _addOffsetMinutes(60),
-                    ),
-                    ActionChip(
-                      label: const Text('+ 30 min', style: TextStyle(fontSize: 11)),
-                      onPressed: () => _addOffsetMinutes(30),
-                    ),
-                    ActionChip(
-                      label: const Text('+ Al momento', style: TextStyle(fontSize: 11)),
-                      onPressed: () => _addOffsetMinutes(0),
-                    ),
-                  ],
-                ),
-                const SizedBox(height: 8),
-                Row(
-                  children: [
-                    SizedBox(
-                      width: 74,
-                      child: TextField(
-                        controller: _customAmountController,
-                        keyboardType: TextInputType.number,
-                        decoration: InputDecoration(
-                          isDense: true,
-                          contentPadding: const EdgeInsets.symmetric(
-                            horizontal: 8,
-                            vertical: 8,
-                          ),
-                          border: OutlineInputBorder(
-                            borderRadius: BorderRadius.circular(10),
-                          ),
-                        ),
-                      ),
-                    ),
-                    const SizedBox(width: 8),
-                    Expanded(
-                      child: DropdownButtonFormField<NotificationUnit>(
-                        value: _selectedUnit,
-                        isDense: true,
-                        decoration: InputDecoration(
-                          contentPadding: const EdgeInsets.symmetric(
-                            horizontal: 10,
-                            vertical: 8,
-                          ),
-                          border: OutlineInputBorder(
-                            borderRadius: BorderRadius.circular(10),
-                          ),
-                        ),
-                        items: NotificationUnit.values
-                            .map(
-                              (u) => DropdownMenuItem(
-                                value: u,
-                                child: Text(
-                                  u.label,
-                                  style: const TextStyle(fontSize: 12),
-                                ),
-                              ),
-                            )
-                            .toList(),
-                        onChanged: (u) {
-                          if (u != null) setState(() => _selectedUnit = u);
-                        },
-                      ),
-                    ),
-                    const SizedBox(width: 8),
-                    IconButton.filledTonal(
-                      icon: const Icon(Icons.add),
-                      tooltip: 'Añadir anticipación',
-                      onPressed: _addCustomOffset,
-                    ),
-                  ],
-                ),
-                const SizedBox(height: 14),
-
-                const Text(
-                  'Estado',
-                  style: TextStyle(
-                    fontSize: 12,
-                    fontWeight: FontWeight.bold,
-                    color: Colors.grey,
-                  ),
-                ),
-                const SizedBox(height: 6),
-                DropdownButtonFormField<String>(
-                  value: _selectedStatus,
-                  decoration: InputDecoration(
-                    border: OutlineInputBorder(
-                      borderRadius: BorderRadius.circular(12),
-                    ),
-                    contentPadding: const EdgeInsets.symmetric(
-                      horizontal: 14,
-                      vertical: 10,
-                    ),
-                  ),
-                  items: const [
-                    DropdownMenuItem(
-                      value: 'pending',
-                      child: Text('Pendiente'),
-                    ),
-                    DropdownMenuItem(
-                      value: 'completed',
-                      child: Text('Completado / Realizado'),
-                    ),
-                    DropdownMenuItem(
-                      value: 'cancelled',
-                      child: Text('Cancelado'),
-                    ),
-                  ],
-                  onChanged: (val) {
-                    if (val != null) {
-                      setState(() => _selectedStatus = val);
-                    }
-                  },
-                ),
-              ],
-            ),
-          ),
+  Widget _section(String title, List<Widget> children) {
+    final theme = Theme.of(context);
+    return Card(
+      elevation: 0,
+      margin: EdgeInsets.zero,
+      color: theme.colorScheme.surfaceContainerLow,
+      child: Padding(
+        padding: const EdgeInsets.all(16),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            Text(title, style: theme.textTheme.titleMedium),
+            const SizedBox(height: 12),
+            ...children,
+          ],
         ),
       ),
-      actions: [
+    );
+  }
+
+  Widget _activityFields() {
+    return _section('Datos de la actividad', [
+      TextFormField(
+        key: _titleFieldKey,
+        controller: _titleController,
+        textCapitalization: TextCapitalization.sentences,
+        textInputAction: TextInputAction.next,
+        decoration: _field('Título'),
+        validator: (value) => value == null || value.trim().isEmpty
+            ? 'Escribe un título'
+            : null,
+      ),
+      const SizedBox(height: 12),
+      DropdownButtonFormField<String>(
+        value: _selectedType,
+        isExpanded: true,
+        decoration: _field('Tipo de actividad'),
+        items: const [
+          DropdownMenuItem(value: 'task', child: Text('Tarea')),
+          DropdownMenuItem(value: 'reminder', child: Text('Recordatorio')),
+          DropdownMenuItem(value: 'event', child: Text('Evento')),
+        ],
+        onChanged: (type) {
+          if (type == null || type == _selectedType) return;
+          setState(() {
+            _selectedType = type;
+            if (type != 'task') _selectedPriority = null;
+            if (!_offsetsEdited && widget.item.notificationOffsets == null) {
+              final defaults = widget.typeDefaults ?? TypeNotificationDefaults();
+              _selectedOffsets = [...defaults.offsetsForType(type)]
+                ..sort((a, b) => b.compareTo(a));
+            }
+          });
+        },
+      ),
+      const SizedBox(height: 12),
+      TextFormField(
+        controller: _descController,
+        textCapitalization: TextCapitalization.sentences,
+        minLines: 2,
+        maxLines: 5,
+        decoration: _field('Descripción (opcional)'),
+      ),
+      if (_selectedType == 'task') ...[
+        const SizedBox(height: 12),
+        DropdownButtonFormField<String>(
+          value: const ['high', 'medium', 'low'].contains(_selectedPriority)
+              ? _selectedPriority
+              : 'none',
+          isExpanded: true,
+          decoration: _field('Prioridad'),
+          items: const [
+            DropdownMenuItem(value: 'none', child: Text('Sin prioridad')),
+            DropdownMenuItem(value: 'high', child: Text('Alta')),
+            DropdownMenuItem(value: 'medium', child: Text('Media')),
+            DropdownMenuItem(value: 'low', child: Text('Baja')),
+          ],
+          onChanged: (value) => setState(() {
+            _selectedPriority = value == 'none' ? null : value;
+          }),
+        ),
+      ],
+      const SizedBox(height: 12),
+      DropdownButtonFormField<String>(
+        value: _selectedStatus,
+        isExpanded: true,
+        decoration: _field('Estado'),
+        items: const [
+          DropdownMenuItem(value: 'pending', child: Text('Pendiente')),
+          DropdownMenuItem(value: 'completed', child: Text('Completada')),
+          DropdownMenuItem(value: 'cancelled', child: Text('Cancelada')),
+        ],
+        onChanged: (value) {
+          if (value != null) setState(() => _selectedStatus = value);
+        },
+      ),
+    ]);
+  }
+
+  Widget _scheduleControl({
+    required IconData icon,
+    required String label,
+    required VoidCallback onPick,
+    VoidCallback? onClear,
+    String? clearLabel,
+  }) {
+    return Row(
+      children: [
+        Expanded(
+          child: OutlinedButton.icon(
+            onPressed: onPick,
+            icon: Icon(icon),
+            label: Text(label, textAlign: TextAlign.center),
+          ),
+        ),
+        if (onClear != null)
+          IconButton(
+            tooltip: clearLabel,
+            onPressed: onClear,
+            icon: const Icon(Icons.close),
+          ),
+      ],
+    );
+  }
+
+  Widget _scheduleFields() {
+    final time = _selectedTime;
+    final timeLabel = time == null
+        ? 'Elegir hora'
+        : RegExp(r'^\d{2}:\d{2}').stringMatch(time) ?? time;
+    return _section('Agenda', [
+      _scheduleControl(
+        icon: Icons.calendar_today_outlined,
+        label: _selectedDate ?? 'Elegir fecha',
+        onPick: _pickDate,
+        onClear: _selectedDate == null ? null : () => setState(() => _selectedDate = null),
+        clearLabel: 'Quitar fecha',
+      ),
+      const SizedBox(height: 6),
+      _scheduleControl(
+        icon: Icons.schedule_rounded,
+        label: timeLabel,
+        onPick: _pickTime,
+        onClear: time == null ? null : () => setState(() => _selectedTime = null),
+        clearLabel: 'Quitar hora',
+      ),
+    ]);
+  }
+
+  Widget _customOffsetFields() {
+    return LayoutBuilder(
+      builder: (context, constraints) {
+        final scale = MediaQuery.textScalerOf(context).scale(16) / 16;
+        final amount = TextField(
+          controller: _customAmountController,
+          keyboardType: TextInputType.number,
+          onChanged: (_) {
+            if (_offsetError != null) setState(() => _offsetError = null);
+          },
+          decoration: _field('Cantidad'),
+        );
+        final unit = DropdownButtonFormField<NotificationUnit>(
+          value: _selectedUnit,
+          isExpanded: true,
+          decoration: _field('Unidad'),
+          items: [
+            for (final unit in NotificationUnit.values)
+              DropdownMenuItem(
+                value: unit,
+                child: Text(unit.label, overflow: TextOverflow.ellipsis),
+              ),
+          ],
+          onChanged: (unit) {
+            if (unit == null) return;
+            setState(() {
+              _selectedUnit = unit;
+              _offsetError = null;
+            });
+          },
+        );
+        return Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            if (constraints.maxWidth >= 270 * scale)
+              Row(
+                children: [
+                  Expanded(child: amount),
+                  const SizedBox(width: 8),
+                  Expanded(flex: 2, child: unit),
+                ],
+              )
+            else ...[
+              amount,
+              const SizedBox(height: 8),
+              unit,
+            ],
+            if (_offsetError case final error?) ...[
+              const SizedBox(height: 8),
+              Text(error, style: TextStyle(color: Theme.of(context).colorScheme.error)),
+            ],
+            const SizedBox(height: 8),
+            Align(
+              alignment: AlignmentDirectional.centerStart,
+              child: OutlinedButton.icon(
+                onPressed: _addCustomOffset,
+                icon: const Icon(Icons.add),
+                label: const Text('Añadir aviso'),
+              ),
+            ),
+          ],
+        );
+      },
+    );
+  }
+
+  Widget _notificationFields() {
+    const shortcuts = <int, String>{
+      0: 'Al momento',
+      30: '30 min',
+      60: '1 hora',
+      1440: '1 día',
+      2880: '2 días',
+      10080: '1 semana',
+    };
+    return _section('Avisos', [
+      if (_selectedDate == null)
+        const Text('Elige una fecha para que se puedan enviar los avisos.')
+      else if (_selectedTime == null)
+        const Text('Si dejas la hora vacía, los avisos toman las 09:00 como referencia.'),
+      if (_selectedOffsets.isEmpty)
+        const Padding(
+          padding: EdgeInsets.symmetric(vertical: 8),
+          child: Text('Sin avisos seleccionados'),
+        )
+      else
+        Padding(
+          padding: const EdgeInsets.symmetric(vertical: 8),
+          child: Wrap(
+            spacing: 6,
+            runSpacing: 6,
+            children: [
+              for (final minutes in _selectedOffsets)
+                Chip(
+                  label: Text(NotificationOffset(minutes).formatLabel()),
+                  deleteButtonTooltipMessage: 'Quitar aviso',
+                  onDeleted: () => _removeOffset(minutes),
+                ),
+            ],
+          ),
+        ),
+      Wrap(
+        spacing: 6,
+        runSpacing: 6,
+        children: [
+          for (final entry in shortcuts.entries)
+            ActionChip(
+              avatar: const Icon(Icons.add, size: 16),
+              label: Text(entry.value),
+              onPressed: _selectedOffsets.contains(entry.key)
+                  ? null
+                  : () => _addOffsetMinutes(entry.key),
+            ),
+        ],
+      ),
+      const SizedBox(height: 12),
+      _customOffsetFields(),
+    ]);
+  }
+
+  Widget _actions(Color? accent) {
+    return OverflowBar(
+      alignment: MainAxisAlignment.end,
+      spacing: 8,
+      overflowSpacing: 8,
+      children: [
         TextButton(
           onPressed: () => Navigator.of(context).pop(),
           child: const Text('Cancelar'),
         ),
-        ElevatedButton(
-          style: ElevatedButton.styleFrom(
-            backgroundColor: widget.primaryColor,
-            shape: RoundedRectangleBorder(
-              borderRadius: BorderRadius.circular(12),
-            ),
-          ),
+        FilledButton(
           onPressed: _save,
-          child: const Text(
-            'Guardar cambios',
-            style: TextStyle(
-              color: Colors.white,
-              fontWeight: FontWeight.bold,
-            ),
-          ),
+          style: accent == null
+              ? null
+              : FilledButton.styleFrom(backgroundColor: accent, foregroundColor: Colors.white),
+          child: Text(widget.item.isNew ? 'Agregar actividad' : 'Guardar cambios'),
         ),
       ],
+    );
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final accent = theme.brightness == Brightness.light ? widget.primaryColor : null;
+    return Dialog(
+      insetPadding: const EdgeInsets.symmetric(horizontal: 12, vertical: 16),
+      clipBehavior: Clip.antiAlias,
+      child: ConstrainedBox(
+        constraints: const BoxConstraints(maxWidth: 880),
+        child: LayoutBuilder(
+          builder: (context, constraints) {
+            final scale = MediaQuery.textScalerOf(context).scale(16) / 16;
+            final wide = constraints.maxWidth >= 690 * scale;
+            final pinActions = constraints.maxHeight >= 450 * scale;
+            final actions = _actions(accent);
+            final details = _activityFields();
+            final agenda = Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                _scheduleFields(),
+                const SizedBox(height: 12),
+                _notificationFields(),
+              ],
+            );
+            return Column(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                Flexible(
+                  child: SingleChildScrollView(
+                    padding: const EdgeInsets.all(16),
+                    child: Form(
+                      key: _formKey,
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.stretch,
+                        children: [
+                          Row(
+                            children: [
+                              LightyearEmblem(icon: _getTypeIcon()),
+                              const SizedBox(width: 8),
+                              Expanded(
+                                child: Text(
+                                  widget.item.isNew ? 'Nueva actividad' : 'Editar actividad',
+                                  style: theme.textTheme.titleLarge,
+                                ),
+                              ),
+                            ],
+                          ),
+                          const SizedBox(height: 12),
+                          if (wide)
+                            Row(
+                              crossAxisAlignment: CrossAxisAlignment.start,
+                              children: [
+                                Expanded(child: details),
+                                const SizedBox(width: 12),
+                                Expanded(child: agenda),
+                              ],
+                            )
+                          else ...[
+                            details,
+                            const SizedBox(height: 12),
+                            agenda,
+                          ],
+                          if (!pinActions) ...[
+                            const SizedBox(height: 16),
+                            actions,
+                          ],
+                        ],
+                      ),
+                    ),
+                  ),
+                ),
+                if (pinActions)
+                  Padding(
+                    padding: const EdgeInsets.fromLTRB(16, 4, 16, 12),
+                    child: SizedBox(width: double.infinity, child: actions),
+                  ),
+              ],
+            );
+          },
+        ),
+      ),
     );
   }
 }

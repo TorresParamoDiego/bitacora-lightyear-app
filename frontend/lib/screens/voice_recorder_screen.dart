@@ -1,10 +1,10 @@
 import 'dart:async';
 import 'package:flutter/material.dart';
+import '../widgets/lightyear_orbit.dart';
 import '../services/audio_recorder_service.dart';
 import '../widgets/slide_controls.dart';
 import '../services/transcription_api_service.dart';
 import '../widgets/transcription_panel.dart';
-import 'transcription_tester_screen.dart';
 import 'package:just_audio/just_audio.dart';
 import 'package:flutter/foundation.dart' show kIsWeb;
 import 'user_profile_screen.dart';
@@ -44,7 +44,7 @@ class _VoiceRecorderScreenState extends State<VoiceRecorderScreen> {
     _player.playerStateStream.listen((state) {
       if (!mounted) return;
       setState(() {
-        _isPlaying = state.playing;
+        _isPlaying = state.playing && state.processingState != ProcessingState.completed;
       });
     });
 
@@ -77,46 +77,36 @@ class _VoiceRecorderScreenState extends State<VoiceRecorderScreen> {
       return;
     }
 
-    if (_state == RecorderState.success) {
-      final leave = await showDialog<bool>(
-        context: context,
-        builder: (dialogContext) => AlertDialog(
-          scrollable: true,
-          title: const Text('¿Salir de la grabación?'),
-          content: const Text(
-            'El audio todavía no se ha procesado. '
-            'Si sales, se perderá de esta pantalla.',
-          ),
-          actions: [
-            TextButton(
-              onPressed: () => Navigator.pop(dialogContext, false),
-              child: const Text('Quedarme'),
-            ),
-            TextButton(
-              onPressed: () => Navigator.pop(dialogContext, true),
-              child: const Text('Salir'),
-            ),
-          ],
-        ),
-      );
-
-      if (leave != true || !mounted) return;
-
-      await _player.stop();
-    }
-
-    if (!mounted) return;
-
-    if (Navigator.of(context).canPop()) {
-      Navigator.of(context).pop();
-    } else {
-      _resetState();
-    }
+    if (_state == RecorderState.success && !await _confirmDiscard()) return;
+    if (mounted && Navigator.of(context).canPop()) Navigator.of(context).pop();
   }
 
+  Future<bool> _confirmDiscard() async {
+    final discard = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        scrollable: true,
+        title: const Text('¿Descartar esta nota?'),
+        content: const Text('La grabación aún no está guardada en tu historial.'),
+        actions: [
+          TextButton(onPressed: () => Navigator.pop(ctx, false), child: const Text('Conservar')),
+          TextButton(onPressed: () => Navigator.pop(ctx, true), child: const Text('Descartar')),
+        ],
+      ),
+    );
+    if (!mounted || discard != true) return false;
+    await _resetState();
+    return true;
+  }
+
+  bool _starting = false;
+
   Future<void> _startRecording() async {
+    if (_starting) return;
+    setState(() => _starting = true);
     try {
       await _audioService.startRecording();
+      if (!mounted) return;
       setState(() {
         _state = RecorderState.recording;
         _secondsElapsed = 0;
@@ -125,9 +115,11 @@ class _VoiceRecorderScreenState extends State<VoiceRecorderScreen> {
     } catch (e) {
       debugPrint('Error starting recording: $e');
       final msg = e.toString().contains('Permiso')
-          ? 'Error: Permiso de micrófono denegado'
-          : 'Error al iniciar grabación: $e';
-      _showSnackBar(msg);
+          ? kIsWeb ? 'Permite el micrófono en los ajustes de este sitio y vuelve a grabar.' : 'Permite el uso del micrófono en los ajustes de la app y vuelve a grabar.'
+          : 'No pudimos iniciar la grabación. Comprueba que el micrófono esté disponible y vuelve a intentarlo.';
+      if (mounted) _showSnackBar(msg);
+    } finally {
+      if (mounted) setState(() => _starting = false);
     }
   }
 
@@ -148,7 +140,7 @@ class _VoiceRecorderScreenState extends State<VoiceRecorderScreen> {
 
     if (_secondsElapsed < 2) {
       _cancelRecording();
-      _showSnackBar('La grabación es demasiado corta.');
+      _showSnackBar('Graba al menos dos segundos antes de terminar.');
       return;
     }
     if (path == null || path.isEmpty) {
@@ -164,7 +156,6 @@ class _VoiceRecorderScreenState extends State<VoiceRecorderScreen> {
         builder: (BuildContext context) {
           return AlertDialog(
             scrollable: true,
-            backgroundColor: Colors.white,
             surfaceTintColor: Colors.transparent,
             shape: RoundedRectangleBorder(
               borderRadius: BorderRadius.circular(24),
@@ -180,9 +171,8 @@ class _VoiceRecorderScreenState extends State<VoiceRecorderScreen> {
               style: TextStyle(fontWeight: FontWeight.bold),
             ),
             content: const Text(
-              'Se alcanzó el tiempo máximo de grabación (3:00 min).\nLa captura se detuvo automáticamente para optimizar el análisis.',
+              'Tu nota llegó a los tres minutos. Ya puedes escucharla y elegir cómo guardarla.',
               textAlign: TextAlign.center,
-              style: TextStyle(color: Colors.black87),
             ),
             actions: [
               ElevatedButton(
@@ -195,8 +185,7 @@ class _VoiceRecorderScreenState extends State<VoiceRecorderScreen> {
                 ),
                 onPressed: () => Navigator.of(context).pop(),
                 child: const Text(
-                  'Entendido, procesar audio',
-                      textAlign: TextAlign.center,
+                  'Revisar grabación',
                   style: TextStyle(
                     color: Colors.white,
                     fontWeight: FontWeight.bold,
@@ -258,8 +247,7 @@ class _VoiceRecorderScreenState extends State<VoiceRecorderScreen> {
       barrierDismissible: false, // Obliga al usuario a tocar un botón
       builder: (BuildContext context) {
         return AlertDialog(
-            scrollable: true,
-          backgroundColor: Colors.white,
+          scrollable: true,
           surfaceTintColor: Colors.transparent,
           shape: RoundedRectangleBorder(
             borderRadius: BorderRadius.circular(24),
@@ -273,94 +261,11 @@ class _VoiceRecorderScreenState extends State<VoiceRecorderScreen> {
             '¿Cancelar grabación?',
             style: TextStyle(fontWeight: FontWeight.bold, fontSize: 22),
           ),
-          content: Column(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              const Text(
-                'Si cancelas ahora, el audio no se guardará y no se creará ningún registro en tu bitácora.',
-                textAlign: TextAlign.center,
-                style: TextStyle(color: Colors.black87, fontSize: 16),
-              ),
-              const SizedBox(height: 24),
-              // Botones
-              ElevatedButton.icon(
-                onPressed: () => Navigator.of(context).pop(false),
-                icon: const Icon(Icons.mic, color: Colors.white),
-                label: const Text(
-                  'Continuar grabando',
-                  style: TextStyle(color: Colors.white, fontSize: 16),
-                ),
-                style: ElevatedButton.styleFrom(
-                  backgroundColor: const Color(0xFF5C4EE5),
-                  minimumSize: const Size(double.infinity, 56),
-                  shape: RoundedRectangleBorder(
-                    borderRadius: BorderRadius.circular(16),
-                  ),
-                ),
-              ),
-              const SizedBox(height: 12),
-              ElevatedButton.icon(
-                onPressed: () => Navigator.of(context).pop(true),
-                icon: const Icon(
-                  Icons.cancel_presentation,
-                  color: Colors.white,
-                ),
-                label: const Text(
-                  'Cancelar grabación',
-                  style: TextStyle(color: Colors.white, fontSize: 16),
-                ),
-                style: ElevatedButton.styleFrom(
-                  backgroundColor: Colors.red.shade700,
-                  minimumSize: const Size(double.infinity, 56),
-                  shape: RoundedRectangleBorder(
-                    borderRadius: BorderRadius.circular(16),
-                  ),
-                ),
-              ),
-              const SizedBox(height: 24),
-              // Caja de información de seguridad
-              Container(
-                padding: const EdgeInsets.all(16),
-                decoration: BoxDecoration(
-                  color: const Color(0xFFF8F9FA),
-                  borderRadius: BorderRadius.circular(16),
-                ),
-                child: const Row(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Icon(
-                      Icons.info_outline,
-                      color: Color(0xFF5C4EE5),
-                      size: 24,
-                    ),
-                    SizedBox(width: 12),
-                    Expanded(
-                      child: Column(
-                        crossAxisAlignment: CrossAxisAlignment.start,
-                        children: [
-                          Text(
-                            'Confirmación de seguridad',
-                            style: TextStyle(
-                              fontWeight: FontWeight.bold,
-                              fontSize: 12,
-                            ),
-                          ),
-                          SizedBox(height: 4),
-                          Text(
-                            'La interrupción forzada requiere verificación para evitar pérdidas accidentales durante operaciones de campo.',
-                            style: TextStyle(
-                              fontSize: 12,
-                              color: Colors.black54,
-                            ),
-                          ),
-                        ],
-                      ),
-                    ),
-                  ],
-                ),
-              ),
-            ],
-          ),
+          content: const Text('Si la descartas, tendrás que grabarla de nuevo.'),
+          actions: [
+            TextButton(onPressed: () => Navigator.pop(context, true), child: const Text('Descartar')),
+            FilledButton(onPressed: () => Navigator.pop(context, false), child: const Text('Seguir grabando')),
+          ],
         );
       },
     );
@@ -419,555 +324,330 @@ class _VoiceRecorderScreenState extends State<VoiceRecorderScreen> {
 
   @override
   Widget build(BuildContext context) {
-    const primaryPurple = Color(0xFF5C4EE5);
-    const primaryGreen = Color(0xFF2ECC71);
-
     return Scaffold(
-      backgroundColor: Colors.white,
       appBar: AppBar(
-        backgroundColor: Colors.white,
-        elevation: 0,
-        leading: IconButton(
-          icon: const Icon(
-            Icons.arrow_back_ios,
-            color: Colors.black87,
-            size: 20,
-          ),
-          onPressed: _handleBack,
-        ),
-        title: const Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            Text(
-              'Grabar Nota De Voz',
-              maxLines: 1,
-              overflow: TextOverflow.ellipsis,
-              style: TextStyle(
-                color: Colors.black87,
-                fontWeight: FontWeight.bold,
-                fontSize: 18,
-              ),
-            ),
-            Text(
-              'Bitácora Lightyear',
-              maxLines: 1,
-              overflow: TextOverflow.ellipsis,
-              style: TextStyle(color: Colors.grey, fontSize: 12),
-            ),
-          ],
+        automaticallyImplyLeading: false,
+        leading: Navigator.of(context).canPop()
+            ? BackButton(onPressed: _handleBack)
+            : null,
+        title: const Text(
+          'Nota de voz',
+          maxLines: 1,
+          overflow: TextOverflow.ellipsis,
         ),
         actions: [
-          IconButton(
-            icon: const Icon(Icons.auto_awesome, color: primaryPurple),
-            tooltip: 'Probar análisis de transcripciones',
-            onPressed: () {
-              Navigator.of(context).push(
-                MaterialPageRoute(
-                  builder: (_) => const TranscriptionTesterScreen(),
-                ),
-              );
-            },
-          ),
-          Padding(
-            padding: const EdgeInsets.only(right: 16.0),
-            child: InkWell(
-              borderRadius: BorderRadius.circular(50),
-              onTap: () {
-                Navigator.of(context).push(
-                  MaterialPageRoute(builder: (_) => const UserProfileScreen()),
-                );
-              },
-              child: const CircleAvatar(
-                backgroundColor: primaryPurple,
-                radius: 18,
-                child: Icon(Icons.person, color: Colors.white, size: 20),
-              ),
+          LightyearProfileButton(
+            onPressed: () => Navigator.of(context).push<void>(
+              MaterialPageRoute(builder: (_) => const UserProfileScreen()),
             ),
           ),
         ],
       ),
       body: SafeArea(
-        child: LayoutBuilder(
-          builder: (context, constraints) {
-            final padding = constraints.maxWidth < 400 ? 12.0 : 24.0;
-            return Center(
-              child: ConstrainedBox(
-                constraints: const BoxConstraints(maxWidth: 640),
-                child: Padding(
-                  padding: EdgeInsets.symmetric(horizontal: padding, vertical: 12),
-                  child: SizedBox.expand(
-                    child: _state == RecorderState.idle
-                        ? _buildIdleView(primaryPurple)
-                        : _state == RecorderState.recording
-                            ? _buildRecordingView(primaryPurple)
-                            : _recordedFilePath != null
-                                ? _buildSuccessView(primaryPurple, primaryGreen)
-                                : const SizedBox.shrink(),
-                  ),
-                ),
+        child: Center(
+          child: ConstrainedBox(
+            constraints: const BoxConstraints(maxWidth: 1080),
+            child: SingleChildScrollView(
+              padding: const EdgeInsets.fromLTRB(16, 20, 16, 24),
+              child: LayoutBuilder(
+                builder: (context, constraints) {
+                  final scale = MediaQuery.textScalerOf(context).scale(16) / 16;
+                  final wide = constraints.maxWidth >= 740 * scale;
+                  return switch (_state) {
+                    RecorderState.idle => _buildIdleView(wide),
+                    RecorderState.recording => _buildRecordingView(),
+                    RecorderState.success => _buildSuccessView(wide),
+                  };
+                },
               ),
-            );
-          },
+            ),
+          ),
         ),
       ),
     );
   }
 
-  // --- VISTAS POR ESTADO ---
+  Widget _surface(Widget child, {Color? color}) {
+    return Card(
+      margin: EdgeInsets.zero,
+      color: color,
+      elevation: 0,
+      child: Padding(padding: const EdgeInsets.all(20), child: child),
+    );
+  }
 
-  Widget _buildIdleView(Color primaryColor) {
-    return LayoutBuilder(
-      builder: (context, constraints) => SingleChildScrollView(
-        child: ConstrainedBox(
-          constraints: BoxConstraints(minHeight: constraints.maxHeight),
-          child: Column(
-            mainAxisAlignment: MainAxisAlignment.spaceBetween,
-            children: [
-          // Tarjeta de instrucciones
-          Container(
-            padding: const EdgeInsets.all(20),
-            decoration: BoxDecoration(
-              color: Colors.white,
-              borderRadius: BorderRadius.circular(16),
-              boxShadow: [
-                BoxShadow(
-                  color: Colors.black.withOpacity(0.05),
-                  blurRadius: 10,
-                  offset: const Offset(0, 4),
-                ),
-              ],
-            ),
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                const Row(
-                  mainAxisAlignment: MainAxisAlignment.spaceBetween,
+  Widget _pair(Widget first, Widget second, bool wide) {
+    if (wide) {
+      return Row(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Expanded(child: first),
+          const SizedBox(width: 16),
+          Expanded(child: second),
+        ],
+      );
+    }
+
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [first, const SizedBox(height: 16), second],
+    );
+  }
+
+  Widget _buildIdleView(bool wide) {
+    final theme = Theme.of(context);
+    final colors = theme.colorScheme;
+    final recorder = _surface(
+      SizedBox(
+        width: double.infinity,
+        child: Column(
+          children: [
+            LayoutBuilder(
+              builder: (context, constraints) {
+                final orbitSize = constraints.maxWidth.clamp(0.0, 280.0).toDouble();
+                final buttonSize = orbitSize * .55;
+                final inlineLabel = buttonSize >= 144 &&
+                    MediaQuery.textScalerOf(context).scale(12) <= 14;
+                return Column(
                   children: [
-                    Expanded(child: Text(
-                      'Nueva nota de voz',
-                      style: TextStyle(
-                        fontSize: 22,
-                        fontWeight: FontWeight.bold,
-                      ),
-                    ),
-                    ),
-                    SizedBox(width: 8),
-                    Icon(Icons.auto_awesome, color: Color(0xFF5C4EE5)),
-                  ],
-                ),
-                const SizedBox(height: 12),
-                const Text(
-                  'Habla con claridad describiendo tus tareas, eventos o compromisos. El sistema detectará fechas y prioridades automáticamente.',
-                  style: TextStyle(color: Colors.black54, height: 1.5),
-                ),
-                const SizedBox(height: 16),
-                Container(
-                  padding: const EdgeInsets.symmetric(
-                    horizontal: 12,
-                    vertical: 6,
-                  ),
-                  decoration: BoxDecoration(
-                    color: const Color(0xFFEEECFC),
-                    borderRadius: BorderRadius.circular(20),
-                  ),
-                  child: const Wrap(
-                    crossAxisAlignment: WrapCrossAlignment.center,
-                    children: [
-                      Icon(
-                        Icons.timer_outlined,
-                        size: 16,
-                        color: Color(0xFF5C4EE5),
-                      ),
-                      SizedBox(width: 6),
-                      Text(
-                        'Duración máxima: 3:00 min',
-                        style: TextStyle(
-                          color: Color(0xFF5C4EE5),
-                          fontWeight: FontWeight.w600,
-                          fontSize: 12,
-                        ),
-                      ),
-                    ],
-                  ),
-                ),
-              ],
-            ),
-          ),
-          const SizedBox(height: 24),
-          // Botón central con aros concéntricos
-          GestureDetector(
-            onTap: _startRecording,
-            child: FittedBox(
-              fit: BoxFit.scaleDown,
-              child: Container(
-              width: 220,
-              height: 220,
-              decoration: BoxDecoration(
-                shape: BoxShape.circle,
-                color: primaryColor.withOpacity(0.05),
-              ),
-              child: Center(
-                child: Container(
-                  width: 170,
-                  height: 170,
-                  decoration: BoxDecoration(
-                    shape: BoxShape.circle,
-                    color: primaryColor.withOpacity(0.15),
-                  ),
-                  child: Center(
-                    child: Container(
-                      width: 120,
-                      height: 120,
-                      decoration: BoxDecoration(
-                        shape: BoxShape.circle,
-                        color: primaryColor,
-                        boxShadow: [
-                          BoxShadow(
-                            color: primaryColor.withOpacity(0.4),
-                            blurRadius: 20,
-                            offset: const Offset(0, 8),
+                    LightyearOrbit(
+                      size: orbitSize,
+                      child: SizedBox.square(
+                        dimension: buttonSize,
+                        child: FilledButton(
+                          onPressed: _starting ? null : _startRecording,
+                          style: FilledButton.styleFrom(
+                            backgroundColor: lightyearViolet,
+                            foregroundColor: Colors.white,
+                            shape: const CircleBorder(),
+                            padding: EdgeInsets.zero,
                           ),
-                        ],
-                      ),
-                      child: const Column(
-                        mainAxisAlignment: MainAxisAlignment.center,
-                        children: [
-                          Icon(Icons.mic, color: Colors.white, size: 40),
-                          SizedBox(height: 4),
-                          Text(
-                            'TOCA PARA INICIAR',
-                            style: TextStyle(
-                              color: Colors.white,
-                              fontSize: 10,
-                              fontWeight: FontWeight.bold,
+                          child: Semantics(
+                            label: 'Iniciar grabación',
+                            excludeSemantics: true,
+                            child: Column(
+                              mainAxisSize: MainAxisSize.min,
+                              children: [
+                                Icon(Icons.mic_rounded, size: buttonSize * .29),
+                                if (inlineLabel) ...[
+                                  const SizedBox(height: 5),
+                                  const Text('Toca para iniciar', textAlign: TextAlign.center),
+                                ],
+                              ],
                             ),
                           ),
-                        ],
+                        ),
                       ),
                     ),
-                  ),
+                    if (!inlineLabel && !_starting)
+                      Text('Toca para iniciar',
+                          textAlign: TextAlign.center, style: theme.textTheme.titleMedium),
+                  ],
+                );
+              },
+            ),
+            const SizedBox(height: 8),
+            Text(
+              _starting ? 'Abriendo el micrófono…' : 'Hasta 3 minutos por nota',
+              textAlign: TextAlign.center,
+              style: theme.textTheme.bodySmall,
+              semanticsLabel: _starting ? 'Abriendo el micrófono' : null,
+            ),
+          ],
+        ),
+      ),
+      color: colors.surfaceContainerLow,
+    );
+    final example = _surface(
+      Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          const LightyearEmblem(icon: Icons.rocket_launch_rounded),
+          const SizedBox(height: 8),
+          Text('Prueba con un dictado', style: theme.textTheme.titleMedium),
+          const SizedBox(height: 8),
+          Text(
+            '«Mañana tengo que enviar el reporte a las diez de la mañana».',
+            style: theme.textTheme.bodyLarge,
+          ),
+          const SizedBox(height: 12),
+          Text(
+            'Puedes corregir el texto y revisar las actividades antes de guardar.',
+            style: TextStyle(color: colors.onSurfaceVariant),
+          ),
+        ],
+      ),
+    );
+    return _pair(recorder, example, wide);
+  }
+
+  Widget _buildRecordingView() {
+    final theme = Theme.of(context);
+    final colors = theme.colorScheme;
+    return Center(
+      child: ConstrainedBox(
+        constraints: const BoxConstraints(maxWidth: 620),
+        child: _surface(
+          Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              TweenAnimationBuilder<double>(
+                tween: Tween(begin: 0.9, end: 1.0),
+                duration: MediaQuery.of(context).disableAnimations
+                    ? Duration.zero : const Duration(milliseconds: 220),
+                curve: Curves.easeOut,
+                builder: (_, scale, child) => Transform.scale(scale: scale, child: child),
+                child: Icon(Icons.mic_rounded, color: colors.error, size: 64),
+              ),
+              Text(
+                'Grabando',
+                textAlign: TextAlign.center,
+                style: theme.textTheme.titleLarge?.copyWith(color: colors.error),
+              ),
+              const SizedBox(height: 20),
+              FittedBox(
+                fit: BoxFit.scaleDown,
+                child: Text(
+                  _formatTime(_secondsElapsed),
+                  style: theme.textTheme.displayMedium,
                 ),
               ),
+              const SizedBox(height: 8),
+              Text(
+                'Límite: ${_formatTime(_maxSeconds)}',
+                textAlign: TextAlign.center,
+                style: TextStyle(color: colors.onSurfaceVariant),
+              ),
+              const SizedBox(height: 18),
+              LinearProgressIndicator(
+                value: (_secondsElapsed / _maxSeconds).clamp(0.0, 1.0).toDouble(),
+              ),
+              const SizedBox(height: 22),
+              SlideControls(
+                onCancel: _requestCancel,
+                onStopAndSave: () => _stopRecordingAndSave(autoStopped: false),
+              ),
+              const SizedBox(height: 8),
+              Text(
+                'Toca o desliza hacia Cancelar o Terminar.',
+                style: theme.textTheme.bodySmall,
+                textAlign: TextAlign.center,
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+
+  Widget _buildSuccessView(bool wide) {
+    final theme = Theme.of(context);
+    final colors = theme.colorScheme;
+    final duration = _audioDuration.inMilliseconds;
+    final player = _surface(
+      Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          Text('Grabación lista', style: theme.textTheme.headlineSmall),
+          const SizedBox(height: 12),
+          Align(
+            alignment: AlignmentDirectional.centerStart,
+            child: OutlinedButton.icon(
+              onPressed: _togglePlayback,
+              icon: Icon(_isPlaying ? Icons.pause : Icons.play_arrow),
+              label: Text(_isPlaying ? 'Pausar' : 'Escuchar grabación'),
             ),
-          ),
-          ),
-          const SizedBox(height: 24),
-          const Text(
-            'Micrófono listo • Reducción de ruido activa',
-            textAlign: TextAlign.center,
-            style: TextStyle(color: Colors.grey, fontSize: 12),
           ),
           const SizedBox(height: 8),
-            ],
+          Slider(
+            value: _audioPosition.inMilliseconds.clamp(0, duration).toDouble(),
+            max: duration > 0 ? duration.toDouble() : 1.0,
+            onChanged: duration > 0 ? (position) => _seekAudio(position / 1000) : null,
           ),
-        ),
-      ),
-    );
-  }
-
-  Widget _buildRecordingView(Color primaryColor) {
-    return LayoutBuilder(
-      builder: (context, constraints) => SingleChildScrollView(
-        child: ConstrainedBox(
-          constraints: BoxConstraints(minHeight: constraints.maxHeight),
-          child: Column(
-            mainAxisAlignment: MainAxisAlignment.spaceBetween,
+          Wrap(
+            alignment: WrapAlignment.spaceBetween,
+            spacing: 12,
             children: [
-          const SizedBox(height: 20),
-          Container(
-            padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
-            decoration: BoxDecoration(
-              color: Colors.red.withOpacity(0.1),
-              borderRadius: BorderRadius.circular(20),
-            ),
-            child: const Row(
-              mainAxisSize: MainAxisSize.min,
-              children: [
-                Icon(Icons.circle, size: 10, color: Colors.red),
-                SizedBox(width: 8),
-                Text(
-                  'GRABANDO...',
-                  style: TextStyle(
-                    color: Colors.red,
-                    fontWeight: FontWeight.bold,
-                    fontSize: 12,
-                  ),
-                ),
-              ],
-            ),
-          ),
-          const SizedBox(height: 24),
-          Text(
-            _formatTime(_secondsElapsed),
-            style: const TextStyle(
-              fontSize: 72,
-              fontWeight: FontWeight.w900,
-              color: Colors.black87,
-            ),
-          ),
-          const Text(
-            '/ 03:00',
-            style: TextStyle(
-              fontSize: 18,
-              color: Colors.grey,
-              fontWeight: FontWeight.bold,
-            ),
-          ),
-          const SizedBox(height: 32),
-
-          // Placeholder visual de las ondas de audio
-          FittedBox(
-            fit: BoxFit.scaleDown,
-            child: Row(
-            mainAxisSize: MainAxisSize.min,
-            mainAxisAlignment: MainAxisAlignment.center,
-            children: List.generate(15, (index) {
-              return Container(
-                margin: const EdgeInsets.symmetric(horizontal: 4),
-                width: 6,
-                height: (index % 2 == 0) ? 20.0 : 40.0,
-                decoration: BoxDecoration(
-                  color: primaryColor.withOpacity(0.5),
-                  borderRadius: BorderRadius.circular(10),
-                ),
-              );
-            }),
-          ),
-
-          ),
-          const SizedBox(height: 24),
-          const Text(
-            '<- Desliza para Cancelar  |  Desliza para Guardar ->',
-            textAlign: TextAlign.center,
-            style: TextStyle(color: Colors.grey, fontSize: 12),
-          ),
-          const SizedBox(height: 16),
-          SlideControls(
-            onCancel: _requestCancel,
-            onStopAndSave: () => _stopRecordingAndSave(autoStopped: false),
-          ),
-          const SizedBox(height: 20),
+              Text(_formatDuration(_audioPosition)),
+              Text(_formatDuration(_audioDuration)),
             ],
+          ),
+        ],
+      ),
+      color: colors.surfaceContainerHigh,
+    );
+    final next = _surface(
+      Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          Text('Revisar y guardar', style: theme.textTheme.titleLarge),
+          const SizedBox(height: 8),
+          const Text('Puedes corregir la transcripción o guardar solamente el audio.'),
+          const SizedBox(height: 16),
+          FilledButton.icon(
+            onPressed: _openTranscription,
+            icon: const Icon(Icons.notes),
+            label: const Text('Continuar con transcripción'),
+          ),
+          const SizedBox(height: 8),
+          TextButton(
+            onPressed: _confirmDiscard,
+            style: TextButton.styleFrom(foregroundColor: colors.error),
+            child: const Text('Descartar y volver a grabar'),
+          ),
+        ],
+      ),
+    );
+    return _pair(player, next, wide);
+  }
+
+  Future<void> _openTranscription() async {
+    final path = _recordedFilePath;
+    if (path == null) return;
+    await _player.pause();
+    if (!mounted || _recordedFilePath != path) return;
+    await Navigator.of(context).push<void>(
+      MaterialPageRoute(builder: (_) => _TranscriptionPage(audioPath: path)),
+    );
+  }
+}
+
+class _TranscriptionPage extends StatefulWidget {
+  const _TranscriptionPage({required this.audioPath});
+
+  final String audioPath;
+
+  @override
+  State<_TranscriptionPage> createState() => _TranscriptionPageState();
+}
+
+class _TranscriptionPageState extends State<_TranscriptionPage> {
+  final _apiService = TranscriptionApiService();
+
+  @override
+  void dispose() {
+    _apiService.close();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return Scaffold(
+      appBar: AppBar(title: const Text('Transcripción')),
+      body: SafeArea(
+        child: Center(
+          child: ConstrainedBox(
+            constraints: const BoxConstraints(maxWidth: 1080),
+            child: SingleChildScrollView(
+              padding: const EdgeInsets.fromLTRB(16, 20, 16, 24),
+              child: TranscriptionPanel(
+                audioPath: widget.audioPath,
+                apiService: _apiService,
+              ),
+            ),
           ),
         ),
       ),
     );
   }
-
-Widget _buildSuccessView(Color primaryPurple, Color primaryGreen) {
-  return LayoutBuilder(
-      builder: (context, constraints) {
-        return SingleChildScrollView(
-          child: ConstrainedBox(
-            constraints: BoxConstraints(minHeight: constraints.maxHeight),
-            child: Column(
-                crossAxisAlignment: CrossAxisAlignment.stretch,
-                children: [
-                  Row(
-                    children: [
-                      const Expanded(child: Text(
-                        'Grabación finalizada',
-                        style: TextStyle(fontSize: 24, fontWeight: FontWeight.bold),
-                      ),
-                      ),
-                      const SizedBox(width: 8),
-                      Icon(Icons.check_circle, color: primaryGreen, size: 28),
-                    ],
-                  ),
-                  const SizedBox(height: 8),
-                  const Text(
-                    'El audio se almacenará en Supabase cuando guardes las actividades.',
-                    style: TextStyle(color: Colors.black54),
-                  ),
-                  const SizedBox(height: 24),
-
-                  Container(
-                    padding: const EdgeInsets.all(16),
-                    decoration: BoxDecoration(
-                      color: Colors.grey.shade50,
-                      borderRadius: BorderRadius.circular(16),
-                      border: Border.all(color: Colors.grey.shade200),
-                    ),
-                    child: Row(
-                      children: [
-                        Container(
-                          padding: const EdgeInsets.all(12),
-                          decoration: BoxDecoration(
-                            color: primaryPurple.withOpacity(0.1),
-                            shape: BoxShape.circle,
-                          ),
-                          child: Icon(Icons.mic, color: primaryPurple),
-                        ),
-                        const SizedBox(width: 16),
-                        Expanded(
-                          child: Column(
-                            crossAxisAlignment: CrossAxisAlignment.start,
-                            children: [
-                              Text(
-                                _recordedFilePath!.startsWith('blob:')
-                                    ? 'Grabación de audio'
-                                    : _recordedFilePath!
-                                        .split(RegExp(r'[/\\]'))
-                                        .last,
-                                style: const TextStyle(
-                                  fontWeight: FontWeight.bold,
-                                ),
-                                overflow: TextOverflow.ellipsis,
-                              ),
-                              const SizedBox(height: 4),
-                              const Text(
-                                'Listo para guardar con tus actividades',
-                                style: TextStyle(
-                                  color: Colors.grey,
-                                  fontSize: 12,
-                                ),
-                              ),
-                            ],
-                          ),
-                        ),
-                      ],
-                    ),
-                  ),
-
-                  const SizedBox(height: 20),
-
-                  // Reproductor del audio recién grabado
-                  Container(
-                    padding: const EdgeInsets.all(16),
-                    decoration: BoxDecoration(
-                      color: const Color(0xFFEEECFC),
-                      borderRadius: BorderRadius.circular(16),
-                    ),
-                    child: Column(
-                      children: [
-                        Row(
-                          children: [
-                            IconButton(
-                              onPressed: _togglePlayback,
-                              icon: Icon(
-                                _isPlaying
-                                    ? Icons.pause_circle_filled
-                                    : Icons.play_circle_fill,
-                                size: 48,
-                                color: primaryPurple,
-                              ),
-                            ),
-                            const SizedBox(width: 8),
-                            const Expanded(
-                              child: Text(
-                                'Escuchar grabación',
-                                style: TextStyle(
-                                  fontWeight: FontWeight.bold,
-                                  fontSize: 15,
-                                ),
-                              ),
-                            ),
-                          ],
-                        ),
-                        Slider(
-                          value: _audioPosition.inSeconds.toDouble().clamp(
-                            0.0,
-                            _audioDuration.inSeconds.toDouble().clamp(
-                              0.0,
-                              double.infinity,
-                            ),
-                          ),
-                          max: _audioDuration.inSeconds > 0
-                              ? _audioDuration.inSeconds.toDouble()
-                              : 1.0,
-                          activeColor: primaryPurple,
-                          onChanged: _audioDuration.inSeconds > 0
-                              ? (value) => _seekAudio(value)
-                              : null,
-                        ),
-                        Row(
-                          mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                          children: [
-                            Text(
-                              _formatDuration(_audioPosition),
-                              style: const TextStyle(
-                                color: Colors.black54,
-                                fontSize: 12,
-                              ),
-                            ),
-                            Text(
-                              _formatDuration(_audioDuration),
-                              style: const TextStyle(
-                                color: Colors.black54,
-                                fontSize: 12,
-                              ),
-                            ),
-                          ],
-                        ),
-                      ],
-                    ),
-                  ),
-
-                  const SizedBox(height: 16),
-                  const SizedBox(height: 24),
-
-                  ElevatedButton(
-                    onPressed: () {
-                      final path = _recordedFilePath;
-                      if (path == null) return;
-                      Navigator.of(context).push(
-                        MaterialPageRoute(
-                          builder: (_) => Scaffold(
-                            appBar: AppBar(title: const Text('Transcripción')),
-                            body: Padding(
-                              padding: const EdgeInsets.all(16),
-                              child: TranscriptionPanel(
-                                audioPath: path,
-                                apiService: TranscriptionApiService(),
-                              ),
-                            ),
-                          ),
-                        ),
-                      );
-                    },
-                    style: ElevatedButton.styleFrom(
-                      backgroundColor: primaryPurple,
-                      minimumSize: const Size(double.infinity, 56),
-                      shape: RoundedRectangleBorder(
-                        borderRadius: BorderRadius.circular(16),
-                      ),
-                    ),
-                    child: const Text(
-                      'Continuar con transcripción',
-                      textAlign: TextAlign.center,
-                      style: TextStyle(
-                        color: Colors.white,
-                        fontSize: 16,
-                        fontWeight: FontWeight.bold,
-                      ),
-                    ),
-                  ),
-                  const SizedBox(height: 12),
-                  TextButton(
-                    onPressed: _resetState,
-                    style: TextButton.styleFrom(
-                      minimumSize: const Size(double.infinity, 56),
-                      backgroundColor: Colors.red.withOpacity(0.1),
-                      shape: RoundedRectangleBorder(
-                        borderRadius: BorderRadius.circular(16),
-                      ),
-                    ),
-                    child: const Text(
-                      'Descartar y volver a grabar',
-                      textAlign: TextAlign.center,
-                      style: TextStyle(
-                        color: Colors.red,
-                        fontSize: 16,
-                        fontWeight: FontWeight.bold,
-                      ),
-                    ),
-                  ),
-                  const SizedBox(height: 20),
-                ],
-              ),
-          ),
-        );
-      },
-  );
-}
 }

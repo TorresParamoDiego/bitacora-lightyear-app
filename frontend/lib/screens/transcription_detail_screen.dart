@@ -6,12 +6,19 @@ import 'package:just_audio/just_audio.dart';
 import '../models/activity_item.dart';
 import '../models/recording_item.dart';
 import '../services/activities_api_service.dart';
+import '../widgets/lightyear_orbit.dart';
 import 'activity_detail_screen.dart';
 
 class TranscriptionDetailScreen extends StatefulWidget {
   final RecordingItem recording;
 
-  const TranscriptionDetailScreen({super.key, required this.recording});
+  const TranscriptionDetailScreen({
+    super.key,
+    required this.recording,
+    this.onTranscriptSaved,
+  });
+
+  final VoidCallback? onTranscriptSaved;
 
   @override
   State<TranscriptionDetailScreen> createState() =>
@@ -22,6 +29,7 @@ class _TranscriptionDetailScreenState extends State<TranscriptionDetailScreen> {
   final ActivitiesApiService _apiService = ActivitiesApiService();
   final AudioPlayer _player = AudioPlayer();
   late Future<List<ActivityItem>> _futureActivities;
+  late String _transcript = widget.recording.transcript ?? '';
   bool _loadingAudio = false;
   bool _sourceLoaded = false;
   String? _audioError;
@@ -129,59 +137,264 @@ class _TranscriptionDetailScreenState extends State<TranscriptionDetailScreen> {
     );
   }
 
+  Future<void> _editTranscript() async {
+    final updated = await showDialog<String>(
+      context: context,
+      barrierDismissible: false,
+      builder: (_) => _TranscriptEditDialog(
+        transcript: _transcript,
+        save: (text) => _apiService.updateRecordingTranscript(widget.recording.id, text),
+      ),
+    );
+    if (!mounted || updated == null) return;
+    setState(() => _transcript = updated);
+    widget.onTranscriptSaved?.call();
+    ScaffoldMessenger.of(context).showSnackBar(
+      const SnackBar(content: Text('Transcripción guardada')),
+    );
+  }
+
+  Widget _section({
+    required IconData icon,
+    required String title,
+    required Widget child,
+  }) {
+    return Card(
+      margin: EdgeInsets.zero,
+      child: Padding(
+        padding: const EdgeInsets.all(18),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            Row(
+              children: [
+                LightyearEmblem(icon: icon),
+                const SizedBox(width: 12),
+                Expanded(
+                  child: Text(title, style: Theme.of(context).textTheme.titleLarge),
+                ),
+              ],
+            ),
+            const SizedBox(height: 12),
+            child,
+          ],
+        ),
+      ),
+    );
+  }
+
+  Widget _linkedActivities() {
+    return FutureBuilder<List<ActivityItem>>(
+      future: _futureActivities,
+      builder: (context, snapshot) {
+        if (snapshot.connectionState == ConnectionState.waiting) {
+          return const LinearProgressIndicator(
+            semanticsLabel: 'Cargando actividades',
+          );
+        }
+        if (snapshot.hasError) {
+          return Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              const Text('No pudimos cargar las actividades de esta nota.'),
+              TextButton(
+                onPressed: () => setState(() => _futureActivities = _loadActivities()),
+                child: const Text('Reintentar'),
+              ),
+            ],
+          );
+        }
+
+        final items = snapshot.data ?? [];
+        if (items.isEmpty) {
+          return const Text('Esta nota no tiene actividades vinculadas.');
+        }
+        return Column(
+          children: [
+            for (final item in items)
+              ListTile(
+                contentPadding: EdgeInsets.zero,
+                leading: Icon(
+                  item.status == 'completed' ? Icons.check_circle : Icons.task_alt,
+                ),
+                title: Text(item.title),
+                subtitle: Text(switch (item.type.toLowerCase()) {
+                  'task' => 'Tarea',
+                  'event' => 'Evento',
+                  'reminder' => 'Recordatorio',
+                  _ => 'Actividad',
+                }),
+                trailing: const Icon(Icons.chevron_right),
+                onTap: () => _openActivity(item),
+              ),
+          ],
+        );
+      },
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
-    final transcript = widget.recording.transcript?.trim() ?? '';
-    return Scaffold(
-      appBar: AppBar(title: const Text('Nota de voz')),
-      body: ListView(
-        padding: const EdgeInsets.all(16),
+    final transcript = _transcript.trim();
+    final note = _section(
+      icon: Icons.graphic_eq_rounded,
+      title: 'Grabación',
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
         children: [
           _buildPlaybackControl(),
-          const SizedBox(height: 20),
-          Text('Transcripción', style: Theme.of(context).textTheme.titleLarge),
-          const SizedBox(height: 8),
-          SelectableText(transcript.isEmpty ? 'Sin transcripción.' : transcript),
           const Divider(height: 32),
-          Text(
-            'Actividades generadas',
-            style: Theme.of(context).textTheme.titleLarge,
-          ),
+          Text('Transcripción', style: Theme.of(context).textTheme.titleMedium),
           const SizedBox(height: 8),
-          FutureBuilder<List<ActivityItem>>(
-            future: _futureActivities,
-            builder: (context, snapshot) {
-              if (snapshot.connectionState == ConnectionState.waiting) {
-                return const LinearProgressIndicator();
-              }
-              if (snapshot.hasError) {
-                return TextButton(
-                  onPressed: () =>
-                      setState(() => _futureActivities = _loadActivities()),
-                  child: const Text('No se pudieron cargar las actividades. Reintentar'),
-                );
-              }
-              final items = snapshot.data ?? [];
-              if (items.isEmpty) {
-                return const Text('No hay actividades de esta grabación.');
-              }
-              return Column(
-                children: [
-                  for (final item in items)
-                    ListTile(
-                      leading: Icon(
-                        item.status == 'completed'
-                            ? Icons.check_circle
-                            : Icons.task_alt,
-                      ),
-                      title: Text(item.title),
-                      subtitle: Text(item.type.toUpperCase()),
-                      trailing: const Icon(Icons.chevron_right),
-                      onTap: () => _openActivity(item),
+          if (transcript.isEmpty)
+            const Text('Esta nota se guardó sin texto.')
+          else
+            SelectableText(transcript),
+          const SizedBox(height: 12),
+          OutlinedButton.icon(
+            onPressed: _editTranscript,
+            icon: const Icon(Icons.edit_outlined),
+            label: Text(transcript.isEmpty ? 'Agregar transcripción' : 'Editar transcripción'),
+          ),
+        ],
+      ),
+    );
+    final activities = _section(
+      icon: Icons.rocket_launch_rounded,
+      title: 'Actividades de esta nota',
+      child: _linkedActivities(),
+    );
+    return Scaffold(
+      appBar: AppBar(title: const Text('Nota de voz')),
+      body: SafeArea(
+        child: LayoutBuilder(
+          builder: (context, constraints) {
+            final scale = MediaQuery.textScalerOf(context).scale(16) / 16;
+            final wide = constraints.maxWidth >= 820 * scale;
+            return SingleChildScrollView(
+              padding: const EdgeInsets.all(16),
+              child: Center(
+                child: ConstrainedBox(
+                  constraints: const BoxConstraints(maxWidth: 1080),
+                  child: wide
+                      ? Row(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            Expanded(flex: 3, child: note),
+                            const SizedBox(width: 16),
+                            Expanded(flex: 2, child: activities),
+                          ],
+                        )
+                      : Column(
+                          crossAxisAlignment: CrossAxisAlignment.stretch,
+                          children: [note, const SizedBox(height: 16), activities],
+                        ),
+                ),
+              ),
+            );
+          },
+        ),
+      ),
+    );
+  }
+}
+
+class _TranscriptEditDialog extends StatefulWidget {
+  const _TranscriptEditDialog({required this.transcript, required this.save});
+
+  final String transcript;
+  final Future<String> Function(String) save;
+
+  @override
+  State<_TranscriptEditDialog> createState() => _TranscriptEditDialogState();
+}
+
+class _TranscriptEditDialogState extends State<_TranscriptEditDialog> {
+  late final _controller = TextEditingController(text: widget.transcript);
+  final _formKey = GlobalKey<FormState>();
+  bool _saving = false;
+  String? _error;
+
+  @override
+  void dispose() {
+    _controller.dispose();
+    super.dispose();
+  }
+
+  Future<void> _save() async {
+    if (_saving || !_formKey.currentState!.validate()) return;
+    final text = _controller.text.trim();
+    if (text == widget.transcript.trim()) {
+      Navigator.of(context).pop();
+      return;
+    }
+    setState(() {
+      _saving = true;
+      _error = null;
+    });
+    try {
+      final saved = await widget.save(text);
+      if (mounted) Navigator.of(context).pop(saved);
+    } catch (_) {
+      if (!mounted) return;
+      setState(() {
+        _error = 'No pudimos confirmar el guardado. Tu edición sigue aquí.';
+        _saving = false;
+      });
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return PopScope(
+      canPop: !_saving,
+      child: AlertDialog(
+        scrollable: true,
+        constraints: const BoxConstraints(maxWidth: 660),
+        title: const Text('Editar transcripción'),
+        content: SizedBox(
+          width: 570,
+          child: Form(
+            key: _formKey,
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                const Text('Los cambios se guardan solo en el texto de esta nota.'),
+                const SizedBox(height: 12),
+                TextFormField(
+                  controller: _controller,
+                  readOnly: _saving,
+                  textCapitalization: TextCapitalization.sentences,
+                  minLines: 3,
+                  maxLines: 8,
+                  maxLength: 50000,
+                  decoration: const InputDecoration(
+                    labelText: 'Transcripción',
+                    border: OutlineInputBorder(),
+                  ),
+                  validator: (text) =>
+                      text == null || text.trim().isEmpty ? 'Escribe una transcripción' : null,
+                ),
+                if (_error != null)
+                  Semantics(
+                    liveRegion: true,
+                    child: Text(
+                      _error!,
+                      style: TextStyle(color: Theme.of(context).colorScheme.error),
                     ),
-                ],
-              );
-            },
+                  ),
+              ],
+            ),
+          ),
+        ),
+        actions: [
+          TextButton(
+            onPressed: _saving ? null : () => Navigator.of(context).pop(),
+            child: const Text('Cancelar'),
+          ),
+          FilledButton(
+            onPressed: _saving ? null : _save,
+            child: Text(_saving ? 'Guardando…' : 'Guardar texto'),
           ),
         ],
       ),

@@ -1,8 +1,10 @@
 import 'package:flutter/material.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
+import '../core/theme/app_theme.dart';
 import '../models/notification_preferences.dart';
 import '../services/auth_service.dart';
 import '../services/notification_schedule_service.dart';
+import '../widgets/lightyear_orbit.dart';
 import 'login_screen.dart';
 
 class UserProfileScreen extends StatefulWidget {
@@ -56,14 +58,14 @@ class _UserProfileScreenState extends State<UserProfileScreen> {
             }
 
             return AlertDialog(
-              title: Text('Default: $titleLabel'),
+              title: Text('Avisos para $titleLabel'),
               content: SingleChildScrollView(
                 child: Column(
                   mainAxisSize: MainAxisSize.min,
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
                     const Text(
-                      'Avisos programados por defecto para este tipo:',
+                      'Elige con cuánta anticipación quieres recibir un aviso.',
                       style: TextStyle(fontSize: 12, color: Colors.grey),
                     ),
                     const SizedBox(height: 8),
@@ -205,13 +207,13 @@ class _UserProfileScreenState extends State<UserProfileScreen> {
         });
         if (mounted) {
           ScaffoldMessenger.of(context).showSnackBar(
-            SnackBar(content: Text('Default actualizado para $titleLabel')),
+            SnackBar(content: Text('Avisos actualizados para $titleLabel')),
           );
         }
       } catch (e) {
         if (mounted) {
           ScaffoldMessenger.of(context).showSnackBar(
-            SnackBar(content: Text('No se pudo guardar el default: $e')),
+            SnackBar(content: Text('No pudimos guardar tus preferencias de avisos. Vuelve a intentarlo.')),
           );
         }
       }
@@ -252,7 +254,7 @@ class _UserProfileScreenState extends State<UserProfileScreen> {
       } catch (e) {
         if (context.mounted) {
           ScaffoldMessenger.of(context).showSnackBar(
-            SnackBar(content: Text(e.toString())),
+            SnackBar(content: Text('No pudimos cerrar tu sesión. Vuelve a intentarlo.')),
           );
         }
       }
@@ -267,7 +269,7 @@ class _UserProfileScreenState extends State<UserProfileScreen> {
 
     return ListTile(
       contentPadding: EdgeInsets.zero,
-      leading: Icon(icon, color: const Color(0xFF5C4EE5)),
+      leading: Icon(icon, color: Theme.of(context).colorScheme.primary),
       title: Text(label, style: const TextStyle(fontWeight: FontWeight.w600)),
       subtitle: Text(summary, style: const TextStyle(fontSize: 12)),
       trailing: const Icon(Icons.edit_outlined),
@@ -275,69 +277,103 @@ class _UserProfileScreenState extends State<UserProfileScreen> {
     );
   }
 
+  Widget _settingsCard(List<Widget> children) {
+    return Card(
+      margin: EdgeInsets.zero,
+      child: Padding(
+        padding: const EdgeInsets.all(20),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: children,
+        ),
+      ),
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
-    final user = Supabase.instance.client.auth.currentUser;
+    final email = Supabase.instance.client.auth.currentUser?.email;
+    final theme = Theme.of(context);
 
     return Scaffold(
-      appBar: AppBar(
-        title: const Text('Mi Perfil'),
-      ),
-      body: Padding(
-        padding: const EdgeInsets.all(24.0),
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.center,
-          children: [
-            const CircleAvatar(
-              radius: 44,
-              backgroundColor: Color(0xFF5C4EE5),
-              child: Icon(Icons.person, size: 44, color: Colors.white),
-            ),
-            const SizedBox(height: 16),
-            Text(
-              user?.email ?? 'Usuario de pruebas',
-              style: const TextStyle(fontSize: 18, fontWeight: FontWeight.bold),
-            ),
-            const SizedBox(height: 4),
-            Text(
-              'ID: ${user?.id ?? "00000000-0000-0000-0000-000000000002"}',
-              style: const TextStyle(color: Colors.grey, fontSize: 12),
-            ),
-            const SizedBox(height: 20),
-            const Divider(),
-            const Align(
-              alignment: Alignment.centerLeft,
-              child: Text(
-                'Notificaciones por defecto',
-                style: TextStyle(fontSize: 15, fontWeight: FontWeight.bold),
-              ),
-            ),
-            const SizedBox(height: 4),
-            if (_loadingDefaults)
-              const Padding(
-                padding: EdgeInsets.symmetric(vertical: 16),
-                child: CircularProgressIndicator(),
-              )
-            else ...[
-              _buildTypeDefaultTile('task', 'Tareas', Icons.task_alt),
-              _buildTypeDefaultTile('reminder', 'Recordatorios', Icons.alarm),
-              _buildTypeDefaultTile('event', 'Eventos', Icons.event),
-            ],
-            const Spacer(),
-            SizedBox(
-              width: double.infinity,
-              child: OutlinedButton.icon(
-                style: OutlinedButton.styleFrom(
-                  foregroundColor: Colors.red,
-                  side: const BorderSide(color: Colors.red),
-                  padding: const EdgeInsets.symmetric(vertical: 16),
+      appBar: AppBar(title: const Text('Mi perfil')),
+      body: SafeArea(
+        child: Center(
+          child: ConstrainedBox(
+            constraints: const BoxConstraints(maxWidth: 680),
+            child: ListView(
+              padding: const EdgeInsets.all(20),
+              children: [
+                _settingsCard([
+                  const Center(
+                    child: LightyearOrbit(
+                      size: 96,
+                      child: CircleAvatar(
+                        radius: 26,
+                        backgroundColor: lightyearViolet,
+                        foregroundColor: Colors.white,
+                        child: Icon(Icons.person_outline_rounded, size: 28),
+                      ),
+                    ),
+                  ),
+                  const SizedBox(height: 8),
+                  Text('Mi cuenta',
+                      textAlign: TextAlign.center, style: theme.textTheme.titleLarge),
+                  if (email != null)
+                    Text(email, textAlign: TextAlign.center, style: theme.textTheme.bodyMedium),
+                ]),
+                const SizedBox(height: 16),
+                _settingsCard([
+                  Text('Avisos habituales', style: theme.textTheme.titleLarge),
+                  const SizedBox(height: 6),
+                  const Text('Se aplican al crear una actividad. Puedes cambiarlos para cada una.'),
+                  if (_loadingDefaults)
+                    const Padding(
+                      padding: EdgeInsets.symmetric(vertical: 16),
+                      child: LinearProgressIndicator(semanticsLabel: 'Cargando avisos'),
+                    )
+                  else ...[
+                    _buildTypeDefaultTile('task', 'Tareas', Icons.task_alt),
+                    _buildTypeDefaultTile('reminder', 'Recordatorios', Icons.alarm),
+                    _buildTypeDefaultTile('event', 'Eventos', Icons.event),
+                  ],
+                ]),
+                const SizedBox(height: 16),
+                _settingsCard([
+                  ValueListenableBuilder<ThemeMode>(
+                    valueListenable: appThemeMode,
+                    builder: (context, mode, _) => DropdownButtonFormField<ThemeMode>(
+                      value: mode,
+                      isExpanded: true,
+                      decoration: const InputDecoration(
+                        border: OutlineInputBorder(),
+                        labelText: 'Apariencia',
+                        prefixIcon: Icon(Icons.brightness_6_outlined),
+                      ),
+                      items: const [
+                        DropdownMenuItem(value: ThemeMode.system, child: Text('Según el dispositivo')),
+                        DropdownMenuItem(value: ThemeMode.light, child: Text('Claro')),
+                        DropdownMenuItem(value: ThemeMode.dark, child: Text('Oscuro')),
+                      ],
+                      onChanged: (value) {
+                        if (value != null) setAppTheme(value);
+                      },
+                    ),
+                  ),
+                ]),
+                const SizedBox(height: 16),
+                OutlinedButton.icon(
+                  style: OutlinedButton.styleFrom(
+                    foregroundColor: theme.colorScheme.error,
+                    padding: const EdgeInsets.symmetric(vertical: 16),
+                  ),
+                  icon: const Icon(Icons.logout),
+                  label: const Text('Cerrar sesión'),
+                  onPressed: () => _handleLogout(context),
                 ),
-                icon: const Icon(Icons.logout),
-                label: const Text('Cerrar sesión'),
-                onPressed: () => _handleLogout(context),
-              ),
+              ],
             ),
-          ],
+          ),
         ),
       ),
     );

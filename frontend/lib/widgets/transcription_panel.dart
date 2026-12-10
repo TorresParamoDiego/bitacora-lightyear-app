@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import 'lightyear_orbit.dart';
 import '../models/extracted_item.dart';
 import '../models/transcription_result.dart';
 import '../services/transcription_api_service.dart';
@@ -46,10 +47,9 @@ class _TranscriptionPanelState extends State<TranscriptionPanel> {
         if (result.completada) _textController.text = result.transcripcion;
       });
       if (result.completada) widget.onTranscriptReady?.call(result.transcripcion);
-    } on TranscriptionException catch (error) {
-      if (mounted) setState(() => _error = error.message);
-    } catch (_) {
-      if (mounted) setState(() => _error = 'Ocurrió un error inesperado. Puedes reintentar.');
+    } catch (e) {
+      debugPrint('Transcripción: ${e.runtimeType}');
+      if (mounted) setState(() => _error = 'No pudimos transcribir la nota. Puedes reintentar o guardar solo el audio.');
     } finally {
       if (mounted) setState(() => _loading = false);
     }
@@ -65,132 +65,125 @@ class _TranscriptionPanelState extends State<TranscriptionPanel> {
 
   @override
   Widget build(BuildContext context) {
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.stretch,
-      children: [
-        _buildTranscription(context),
-        const SizedBox(height: 8),
-        OutlinedButton.icon(
-          onPressed: _isAnalyzing ? null : () => _openReview(const []),
-          icon: const Icon(Icons.save_outlined),
-          label: const Text('Guardar solo la nota de voz'),
-        ),
-      ],
+    return LayoutBuilder(
+      builder: (context, constraints) {
+        final scale = MediaQuery.textScalerOf(context).scale(16) / 16;
+        final wide = constraints.maxWidth >= 740 * scale;
+        final transcript = _buildTranscript();
+        final actions = _buildActions();
+        if (wide) {
+          return Row(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Expanded(flex: 3, child: transcript),
+              const SizedBox(width: 16),
+              Expanded(flex: 2, child: actions),
+            ],
+          );
+        }
+
+        return Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [transcript, const SizedBox(height: 12), actions],
+        );
+      },
     );
   }
 
-  Widget _buildTranscription(BuildContext context) {
-    if (_loading) {
-      return const Card(
-        child: Padding(
-          padding: EdgeInsets.all(16),
-          child: Row(children: [
-            SizedBox(width: 22, height: 22, child: CircularProgressIndicator(strokeWidth: 2)),
-            SizedBox(width: 12),
-            Expanded(child: Text('Transcribiendo nota de voz…')),
-          ]),
-        ),
-      );
-    }
-
-    if (_error != null) {
-      return Card(
-        child: Padding(
-          padding: const EdgeInsets.all(16),
-          child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-            Text(_error!, style: TextStyle(color: Theme.of(context).colorScheme.error)),
+  Widget _buildTranscript() {
+    final theme = Theme.of(context);
+    final colors = theme.colorScheme;
+    final hasTranscript = _result?.completada == true && _error == null;
+    return Card(
+      margin: EdgeInsets.zero,
+      child: Padding(
+        padding: const EdgeInsets.all(18),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            const LightyearEmblem(icon: Icons.notes_rounded),
             const SizedBox(height: 8),
-            OutlinedButton.icon(
-              onPressed: _transcribe,
-              icon: const Icon(Icons.refresh),
-              label: const Text('Reintentar'),
-            ),
-          ]),
-        ),
-      );
-    }
-
-    if (_result != null && !_result!.completada) {
-      return Card(
-        child: Padding(
-          padding: const EdgeInsets.all(16),
-          child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-            Text(_result!.mensaje),
-            const SizedBox(height: 8),
-            OutlinedButton.icon(
-              onPressed: _transcribe,
-              icon: const Icon(Icons.refresh),
-              label: const Text('Intentar de nuevo'),
-            ),
-          ]),
-        ),
-      );
-    }
-
-    if (_result?.completada == true) {
-      return Column(
-        crossAxisAlignment: CrossAxisAlignment.stretch,
-        children: [
-          Card(
-            shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
-            child: Padding(
-              padding: const EdgeInsets.all(16),
-              child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-                Row(
-                  mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                  children: [
-                    Text('Transcripción', style: Theme.of(context).textTheme.titleMedium?.copyWith(fontWeight: FontWeight.bold)),
-                    const Icon(Icons.check_circle, color: Color(0xFF2ECC71), size: 20),
-                  ],
+            Text('Texto de la nota', style: theme.textTheme.titleLarge),
+            const SizedBox(height: 12),
+            if (_loading) ...[
+              const LinearProgressIndicator(),
+              const SizedBox(height: 12),
+              const Text('Transcribiendo nota de voz…'),
+            ] else if (hasTranscript)
+              TextField(
+                controller: _textController,
+                minLines: 4,
+                maxLines: 12,
+                decoration: const InputDecoration(
+                  border: OutlineInputBorder(),
+                  labelText: 'Transcripción',
                 ),
-                const SizedBox(height: 8),
-                TextField(
-                  controller: _textController,
-                  maxLines: null, // Permite múltiples líneas
-                  decoration: const InputDecoration(
-                    border: InputBorder.none,
-                    isDense: true,
-                    contentPadding: EdgeInsets.zero,
-                    hintText: 'Edita tu transcripción aquí...',
-                  ),
-                  style: const TextStyle(fontSize: 15, height: 1.4),
+                style: theme.textTheme.bodyLarge,
+              )
+            else ...[
+              Text(
+                _error ?? (_result == null ? 'Preparando la transcripción…' : _result!.estado == 'sin_voz' ? 'No distinguimos palabras. Puedes conservar el audio.' : 'No pudimos obtener el texto de la nota.'),
+                style: TextStyle(color: _error == null ? colors.onSurface : colors.error),
+              ),
+              if (_error != null || _result != null)
+                TextButton.icon(
+                  onPressed: _transcribe,
+                  icon: const Icon(Icons.refresh),
+                  label: const Text('Reintentar'),
                 ),
-              ]),
-            ),
-          ),
-          const SizedBox(height: 16),
-          ElevatedButton.icon(
-            style: ElevatedButton.styleFrom(
-              backgroundColor: const Color(0xFF5C4EE5),
-              minimumSize: const Size(double.infinity, 52),
-              shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
-              elevation: 2,
-            ),
-            icon: _isAnalyzing
-                ? const SizedBox(
-                    width: 20,
-                    height: 20,
-                    child: CircularProgressIndicator(color: Colors.white, strokeWidth: 2),
-                  )
-                : const Icon(Icons.auto_awesome, color: Colors.white),
-            label: Text(
-              _isAnalyzing ? 'Analizando con IA...' : 'Analizar tareas y eventos',
-              style: const TextStyle(color: Colors.white, fontSize: 16, fontWeight: FontWeight.bold),
-            ),
-            onPressed: _isAnalyzing ? null : _analyzeContent,
-          ),
-          if (_analysisError != null) ...[
-            const SizedBox(height: 10),
-            Text(
-              _analysisError!,
-              style: TextStyle(color: Theme.of(context).colorScheme.error, fontSize: 13),
-              textAlign: TextAlign.center,
-            ),
+            ],
           ],
-        ],
-      );
-    }
-    return const SizedBox.shrink();
+        ),
+      ),
+    );
+  }
+
+  Widget _buildActions() {
+    final theme = Theme.of(context);
+    final canAnalyze = !_loading && _error == null && _result?.completada == true;
+    return Card(
+      margin: EdgeInsets.zero,
+      child: Padding(
+        padding: const EdgeInsets.all(18),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            Text('Revisar y guardar', style: theme.textTheme.titleLarge),
+            const SizedBox(height: 8),
+            const Text(
+              'Revisa las actividades sugeridas o conserva la grabación como nota de voz.',
+            ),
+            if (canAnalyze) ...[
+              const SizedBox(height: 12),
+              FilledButton.icon(
+                onPressed: _isAnalyzing ? null : _analyzeContent,
+                icon: _isAnalyzing
+                    ? const SizedBox.square(
+                        dimension: 18,
+                        child: CircularProgressIndicator(strokeWidth: 2),
+                      )
+                    : const Icon(Icons.auto_awesome),
+                label: Text(_isAnalyzing ? 'Analizando…' : 'Analizar actividades'),
+              ),
+            ],
+            const SizedBox(height: 8),
+            OutlinedButton.icon(
+              onPressed: _isAnalyzing ? null : () => _openReview(const []),
+              icon: const Icon(Icons.save_outlined),
+              label: const Text('Guardar solo la nota de voz'),
+            ),
+            if (_analysisError != null)
+              Padding(
+                padding: const EdgeInsets.only(top: 12),
+                child: Text(
+                  _analysisError!,
+                  style: TextStyle(color: theme.colorScheme.error),
+                ),
+              ),
+          ],
+        ),
+      ),
+    );
   }
 
   bool _isAnalyzing = false;
@@ -198,7 +191,11 @@ class _TranscriptionPanelState extends State<TranscriptionPanel> {
 
   Future<void> _analyzeContent() async {
     final transcript = _textController.text.trim();
-    if (transcript.isEmpty) return;
+    if (_isAnalyzing) return;
+    if (transcript.isEmpty) {
+      setState(() => _analysisError = 'Escribe lo que quieres recordar o guarda solo el audio.');
+      return;
+    }
 
     setState(() {
       _isAnalyzing = true;
@@ -210,7 +207,7 @@ class _TranscriptionPanelState extends State<TranscriptionPanel> {
       final items = await analysisService.analyzeTranscription(transcript);
       if (mounted) _openReview(items, transcript: transcript);
     } catch (e) {
-      if (mounted) setState(() => _analysisError = e.toString());
+      if (mounted) setState(() => _analysisError = 'No pudimos buscar actividades. Puedes volver a intentarlo o guardar la nota de voz.');
     } finally {
       analysisService.close();
       if (mounted) setState(() => _isAnalyzing = false);

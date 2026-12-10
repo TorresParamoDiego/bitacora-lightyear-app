@@ -4,6 +4,7 @@ class RecordingItem {
   final String? transcript;
   final String? createdAt;
   final int? durationSeconds;
+  final bool deletionPending;
 
   RecordingItem({
     required this.id,
@@ -11,6 +12,7 @@ class RecordingItem {
     this.transcript,
     this.createdAt,
     this.durationSeconds,
+    this.deletionPending = false,
   });
 
   factory RecordingItem.fromJson(Map<String, dynamic> json) {
@@ -19,6 +21,7 @@ class RecordingItem {
       originalFilename: json['original_filename']?.toString(),
       transcript: json['transcript']?.toString(),
       createdAt: json['created_at']?.toString(),
+      deletionPending: json['deletion_pending'] == true,
       durationSeconds: (json['duration_seconds'] as num?)?.toInt(),
     );
   }

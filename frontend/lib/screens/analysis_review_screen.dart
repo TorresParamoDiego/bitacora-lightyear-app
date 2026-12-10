@@ -6,6 +6,7 @@ import '../services/notification_schedule_service.dart';
 import '../services/reminder_notification_service.dart';
 import 'home_screen.dart';
 import '../widgets/activity_edit_dialog.dart';
+import '../widgets/lightyear_orbit.dart';
 
 /// Pantalla de revisión de resultados tras el análisis automático de transcripciones.
 /// Presenta los elementos en bloques visuales diferenciados (Tareas, Recordatorios, Eventos),
@@ -34,8 +35,9 @@ class _AnalysisReviewScreenState extends State<AnalysisReviewScreen> {
   final Map<int, List<int>> _customOffsetsByIndex = {};
   TypeNotificationDefaults _typeDefaults = TypeNotificationDefaults();
 
+  ColorScheme get _colors => Theme.of(context).colorScheme;
+
   bool _isSaving = false;
-  bool _simulateStorageError = false;
   String? _storageErrorMessage;
   String _selectedFilter = 'all'; // 'all', 'task', 'reminder', 'event'
 
@@ -96,10 +98,12 @@ class _AnalysisReviewScreenState extends State<AnalysisReviewScreen> {
   }
 
   Future<void> _confirmDiscardAndExit() async {
+    if (_isSaving) return;
     final shouldDiscard = await showDialog<bool>(
       context: context,
       barrierDismissible: false,
       builder: (ctx) => AlertDialog(
+        scrollable: true,
         insetPadding: const EdgeInsets.symmetric(horizontal: 20, vertical: 24),
         constraints: const BoxConstraints(maxWidth: 420),
         shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
@@ -113,18 +117,15 @@ class _AnalysisReviewScreenState extends State<AnalysisReviewScreen> {
             SizedBox(width: 10),
             Expanded(
               child: Text(
-                '¿Cancelar guardado?',
+                '¿Salir de la revisión?',
                 style: TextStyle(fontWeight: FontWeight.bold, fontSize: 18),
               ),
             ),
           ],
         ),
-        content: const SingleChildScrollView(
-          child: Text(
-            'Se cancelará la operación y no se creará ningún registro '
-            'en la base de datos. Volverás a la pantalla principal.',
-            style: TextStyle(fontSize: 14, height: 1.5),
-          ),
+        content: const Text(
+          'Perderás los cambios que hiciste en esta revisión.',
+          style: TextStyle(fontSize: 14, height: 1.5),
         ),
         actions: [
           Wrap(
@@ -162,10 +163,7 @@ class _AnalysisReviewScreenState extends State<AnalysisReviewScreen> {
     );
 
     if (shouldDiscard == true && mounted) {
-      Navigator.of(context).pushAndRemoveUntil(
-        MaterialPageRoute<void>(builder: (_) => const HomeScreen()),
-        (route) => false,
-      );
+      Navigator.of(context).pop();
     }
   }
 
@@ -199,6 +197,7 @@ class _AnalysisReviewScreenState extends State<AnalysisReviewScreen> {
     final confirmed = await showDialog<bool>(
       context: context,
       builder: (ctx) => AlertDialog(
+        scrollable: true,
         shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
         title: const Row(
           children: [
@@ -219,30 +218,32 @@ class _AnalysisReviewScreenState extends State<AnalysisReviewScreen> {
             Text(
               _items.isEmpty
                   ? '¿Guardar esta grabación como nota de voz?'
-                  : '¿Guardar los ${_items.length} elementos revisados?',
+                  : _items.length == 1
+                      ? '¿Guardar esta actividad?'
+                      : '¿Guardar estas ${_items.length} actividades?',
             ),
             if (hasRecurring || hasInferredDate) ...[
               const SizedBox(height: 12),
               Container(
                 padding: const EdgeInsets.all(10),
                 decoration: BoxDecoration(
-                  color: Colors.amber.shade50,
+                  color: _colors.tertiaryContainer,
                   borderRadius: BorderRadius.circular(10),
-                  border: Border.all(color: Colors.amber.shade300),
+                  border: Border.all(color: _colors.outlineVariant),
                 ),
                 child: Column(
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
                     if (hasRecurring)
                       const Text(
-                        '• Se detectaron recordatorios/ocurrencias recurrentes (incluyendo seguimiento si aplica).',
-                        style: TextStyle(fontSize: 12, color: Colors.black87),
+                        '• Hay recordatorios que se repiten. Revisa que las fechas sean correctas.',
+                        style: TextStyle(fontSize: 12),
                       ),
                     if (hasInferredDate) ...[
                       if (hasRecurring) const SizedBox(height: 4),
                       const Text(
-                        '• Algunos elementos tienen fecha inferida o aproximada; revísala antes de confirmar.',
-                        style: TextStyle(fontSize: 12, color: Colors.black87),
+                        '• Algunas fechas son aproximadas. Revísalas antes de guardar.',
+                        style: TextStyle(fontSize: 12),
                       ),
                     ],
                   ],
@@ -293,7 +294,7 @@ class _AnalysisReviewScreenState extends State<AnalysisReviewScreen> {
         _items,
         audioPath: widget.audioPath,
         transcript: widget.rawTranscription,
-        simulateError: _simulateStorageError,
+        simulateError: false,
         customOffsetsByIndex: _customOffsetsByIndex,
       );
       final savedCount = saved.count;
@@ -315,46 +316,39 @@ class _AnalysisReviewScreenState extends State<AnalysisReviewScreen> {
         context: context,
         barrierDismissible: false,
         builder: (ctx) => AlertDialog(
+          scrollable: true,
           shape: RoundedRectangleBorder(
             borderRadius: BorderRadius.circular(20),
           ),
-          icon: const Icon(
-            Icons.check_circle_outline,
-            color: secondaryGreen,
-            size: 54,
-          ),
+          icon: const LightyearEmblem(icon: Icons.check_rounded),
           title: Text(
-            savedCount == 0 ? 'Nota de voz guardada' : 'Elementos guardados',
-            textAlign: TextAlign.center,
-            style: TextStyle(fontWeight: FontWeight.bold),
-          ),
-          content: Text(
             savedCount == 0
-                ? 'Puedes reproducirla en el historial de notas de voz.'
-                : 'Se han guardado $savedCount elementos en tu bitácora.',
+                ? 'Nota de voz guardada'
+                : savedCount == 1
+                    ? 'Actividad guardada'
+                    : 'Actividades guardadas',
             textAlign: TextAlign.center,
           ),
+          content: savedCount == 0
+              ? const Text(
+                  'Ya puedes escucharla en tu historial.',
+                  textAlign: TextAlign.center,
+                )
+              : null,
           actions: [
-            ElevatedButton(
-              style: ElevatedButton.styleFrom(
-                backgroundColor: primaryPurple,
-                foregroundColor: Colors.white,
-                minimumSize: const Size(double.infinity, 48),
-                shape: RoundedRectangleBorder(
-                  borderRadius: BorderRadius.circular(12),
-                ),
-              ),
+            FilledButton(
               onPressed: () {
                 Navigator.of(ctx).pop();
                 Navigator.of(context).pushAndRemoveUntil(
-                  MaterialPageRoute<void>(builder: (_) => const HomeScreen()),
+                  MaterialPageRoute<void>(
+                    builder: (_) => HomeScreen(
+                      initialTab: savedCount == 0 ? HomeTab.history : HomeTab.activities,
+                    ),
+                  ),
                   (route) => false,
                 );
               },
-              child: const Text(
-                'Aceptar',
-                style: TextStyle(fontWeight: FontWeight.bold),
-              ),
+              child: Text(savedCount == 0 ? 'Ir al historial' : 'Ver actividades'),
             ),
           ],
         ),
@@ -362,74 +356,13 @@ class _AnalysisReviewScreenState extends State<AnalysisReviewScreen> {
     } catch (e) {
       if (!mounted) return;
 
-      final errorMsg = e.toString().replaceFirst('AnalysisApiException: ', '');
+      const errorMsg = 'No pudimos confirmar el guardado. Revisa el historial antes de volver a intentarlo.';
       setState(() {
         _storageErrorMessage = errorMsg;
       });
 
-      await showDialog(
-        context: context,
-        builder: (ctx) => AlertDialog(
-          shape: RoundedRectangleBorder(
-            borderRadius: BorderRadius.circular(16),
-          ),
-          icon: const Icon(Icons.error_outline, color: Colors.red, size: 48),
-          title: const Text(
-            'Error de almacenamiento',
-            textAlign: TextAlign.center,
-            style: TextStyle(fontWeight: FontWeight.bold),
-          ),
-          content: Column(
-            mainAxisSize: MainAxisSize.min,
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              Text(errorMsg, style: const TextStyle(fontSize: 14)),
-              const SizedBox(height: 14),
-              Container(
-                padding: const EdgeInsets.all(12),
-                decoration: BoxDecoration(
-                  color: Colors.amber.shade50,
-                  borderRadius: BorderRadius.circular(10),
-                  border: Border.all(color: Colors.amber.shade300),
-                ),
-                child: const Row(
-                  children: [
-                    Icon(Icons.info_outline, color: Colors.amber, size: 20),
-                    SizedBox(width: 8),
-                    Expanded(
-                      child: Text(
-                        'Los datos y cambios permanecen disponibles en pantalla para realizar otro intento.',
-                        style: TextStyle(fontSize: 12, color: Colors.black87),
-                      ),
-                    ),
-                  ],
-                ),
-              ),
-            ],
-          ),
-          actions: [
-            TextButton(
-              onPressed: () => Navigator.of(ctx).pop(),
-              child: const Text('Cerrar y Revisar'),
-            ),
-            ElevatedButton(
-              style: ElevatedButton.styleFrom(
-                backgroundColor: primaryPurple,
-                shape: RoundedRectangleBorder(
-                  borderRadius: BorderRadius.circular(10),
-                ),
-              ),
-              onPressed: () {
-                Navigator.of(ctx).pop();
-                _executeSave();
-              },
-              child: const Text(
-                'Reintentar Guardado',
-                style: TextStyle(color: Colors.white),
-              ),
-            ),
-          ],
-        ),
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(content: Text('No pudimos confirmar el guardado.')),
       );
     } finally {
       if (mounted) {
@@ -559,7 +492,6 @@ class _AnalysisReviewScreenState extends State<AnalysisReviewScreen> {
         _confirmDiscardAndExit();
       },
       child: Scaffold(
-        backgroundColor: const Color(0xFFF8F9FA),
         appBar: AppBar(
           leading: IconButton(
             icon: const Icon(Icons.arrow_back),
@@ -567,168 +499,138 @@ class _AnalysisReviewScreenState extends State<AnalysisReviewScreen> {
             onPressed: _confirmDiscardAndExit,
           ),
           title: const Text(
-            'Revisión de Elementos',
+            'Revisar actividades',
+            maxLines: 1,
+            overflow: TextOverflow.ellipsis,
             style: TextStyle(fontWeight: FontWeight.bold, fontSize: 18),
           ),
-          backgroundColor: Colors.white,
+          backgroundColor: _colors.surface,
           elevation: 0.5,
           actions: [
             IconButton(
               icon: const Icon(Icons.add, color: primaryPurple),
-              tooltip: 'Agregar elemento manualmente',
+              tooltip: 'Agregar actividad',
               onPressed: _addNewItem,
-            ),
-            PopupMenuButton<String>(
-              tooltip: 'Opciones de validación',
-              icon: Icon(
-                _simulateStorageError ? Icons.bug_report : Icons.more_vert,
-                color: _simulateStorageError
-                    ? Colors.deepOrange
-                    : Colors.black87,
-              ),
-              onSelected: (val) {
-                if (val == 'toggle_error') {
-                  setState(() {
-                    _simulateStorageError = !_simulateStorageError;
-                  });
-                  ScaffoldMessenger.of(context).showSnackBar(
-                    SnackBar(
-                      duration: const Duration(seconds: 2),
-                      backgroundColor: _simulateStorageError
-                          ? Colors.deepOrange
-                          : Colors.grey.shade800,
-                      content: Text(
-                        _simulateStorageError
-                            ? 'Simulación de error de guardado ACTIVADA'
-                            : 'Simulación de error de guardado DESACTIVADA',
-                      ),
-                    ),
-                  );
-                } else if (val == 'discard') {
-                  _confirmDiscardAndExit();
-                }
-              },
-              itemBuilder: (ctx) => [
-                CheckedPopupMenuItem(
-                  value: 'toggle_error',
-                  checked: _simulateStorageError,
-                  child: const Text('Simular error de almacenamiento (QA)'),
-                ),
-                const PopupMenuDivider(),
-                const PopupMenuItem(
-                  value: 'discard',
-                  child: Text(
-                    'Cancelar y descartar todo',
-                    style: TextStyle(color: Colors.red),
-                  ),
-                ),
-              ],
             ),
           ],
         ),
         body: SafeArea(
-          child: Column(
-            children: [
-              if (_simulateStorageError)
-                Container(
-                  color: Colors.deepOrange.shade50,
-                  padding: const EdgeInsets.symmetric(
-                    horizontal: 16,
-                    vertical: 8,
-                  ),
-                  child: Row(
-                    children: [
-                      const Icon(
-                        Icons.bug_report,
-                        size: 18,
-                        color: Colors.deepOrange,
-                      ),
-                      const SizedBox(width: 8),
-                      const Expanded(
-                        child: Text(
-                          'Modo QA activo: El guardado provocará un error de almacenamiento para validar la recuperación.',
-                          style: TextStyle(
-                            fontSize: 12,
-                            fontWeight: FontWeight.bold,
-                            color: Colors.deepOrange,
-                          ),
+          child: Center(
+            child: ConstrainedBox(
+              constraints: const BoxConstraints(maxWidth: 1080),
+              child: LayoutBuilder(
+                builder: (context, constraints) {
+                  final scale = MediaQuery.textScalerOf(context).scale(16) / 16;
+                  final twoColumns = constraints.maxWidth >= 820 * scale;
+                  final footerInScroll = constraints.maxHeight < 460 * scale;
+                  final items = _filteredItems;
+
+                  Widget cardAt(int index) {
+                    final item = items[index];
+                    return _buildItemCard(item, index, _items.indexOf(item));
+                  }
+
+                  final list = CustomScrollView(
+                    slivers: [
+                      SliverToBoxAdapter(
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.stretch,
+                          children: [
+                            if (_storageErrorMessage != null)
+                              _buildNotice(
+                                icon: Icons.error_outline,
+                                message: _storageErrorMessage!,
+                                color: _colors.onErrorContainer,
+                                background: _colors.errorContainer,
+                                onDismiss: () => setState(
+                                  () => _storageErrorMessage = null,
+                                ),
+                                dismissLabel: 'Cerrar error',
+                              ),
+                            if (_items.isNotEmpty) _buildSummaryAndFilters(),
+                          ],
                         ),
                       ),
-                      InkWell(
-                        onTap: () =>
-                            setState(() => _simulateStorageError = false),
-                        child: const Text(
-                          'Desactivar',
-                          style: TextStyle(
-                            fontSize: 12,
-                            color: Colors.deepOrange,
-                            decoration: TextDecoration.underline,
+                      if (items.isEmpty)
+                        SliverToBoxAdapter(child: _buildEmptyState())
+                      else
+                        SliverPadding(
+                          padding: const EdgeInsets.symmetric(
+                            horizontal: 16,
+                            vertical: 12,
+                          ),
+                          sliver: SliverList.builder(
+                            itemCount: twoColumns
+                                ? (items.length + 1) ~/ 2
+                                : items.length,
+                            itemBuilder: (context, index) {
+                              if (!twoColumns) return cardAt(index);
+
+                              final first = index * 2;
+                              final second = first + 1;
+                              return Row(
+                                crossAxisAlignment: CrossAxisAlignment.start,
+                                children: [
+                                  Expanded(child: cardAt(first)),
+                                  const SizedBox(width: 12),
+                                  Expanded(
+                                    child: second < items.length
+                                        ? cardAt(second)
+                                        : const SizedBox.shrink(),
+                                  ),
+                                ],
+                              );
+                            },
                           ),
                         ),
-                      ),
+                      if (footerInScroll)
+                        SliverToBoxAdapter(child: _buildBottomBar()),
                     ],
-                  ),
-                ),
-              if (_storageErrorMessage != null)
-                Container(
-                  color: Colors.red.shade50,
-                  padding: const EdgeInsets.symmetric(
-                    horizontal: 16,
-                    vertical: 8,
-                  ),
-                  child: Row(
+                  );
+
+                  if (footerInScroll) return list;
+
+                  return Column(
+                    crossAxisAlignment: CrossAxisAlignment.stretch,
                     children: [
-                      const Icon(
-                        Icons.error_outline,
-                        size: 18,
-                        color: Colors.red,
-                      ),
-                      const SizedBox(width: 8),
-                      Expanded(
-                        child: Text(
-                          _storageErrorMessage!,
-                          style: TextStyle(
-                            fontSize: 12,
-                            color: Colors.red.shade900,
-                          ),
-                        ),
-                      ),
-                      InkWell(
-                        onTap: () =>
-                            setState(() => _storageErrorMessage = null),
-                        child: const Icon(
-                          Icons.close,
-                          size: 16,
-                          color: Colors.red,
-                        ),
-                      ),
+                      Expanded(child: list),
+                      _buildBottomBar(),
                     ],
-                  ),
-                ),
-              _buildSummaryAndFilters(),
-              Expanded(
-                child: _filteredItems.isEmpty
-                    ? _buildEmptyState()
-                    : ListView.builder(
-                        padding: const EdgeInsets.symmetric(
-                          horizontal: 16,
-                          vertical: 12,
-                        ),
-                        itemCount: _filteredItems.length,
-                        itemBuilder: (context, index) {
-                          final item = _filteredItems[index];
-                          final originalIndex = _items.indexOf(item);
-                          return _buildItemCard(
-                            item,
-                            index,
-                            originalIndex,
-                          );
-                        },
-                      ),
+                  );
+                },
               ),
-              _buildBottomBar(),
-            ],
+            ),
           ),
+        ),
+      ),
+    );
+  }
+
+  Widget _buildNotice({
+    required IconData icon,
+    required String message,
+    required Color color,
+    required Color background,
+    required VoidCallback onDismiss,
+    required String dismissLabel,
+  }) {
+    return ColoredBox(
+      color: background,
+      child: Padding(
+        padding: const EdgeInsets.fromLTRB(16, 4, 4, 4),
+        child: Row(
+          children: [
+            Icon(icon, size: 18, color: color),
+            const SizedBox(width: 8),
+            Expanded(
+              child: Text(message, style: TextStyle(fontSize: 12, color: color)),
+            ),
+            IconButton(
+              icon: Icon(Icons.close, color: color),
+              tooltip: dismissLabel,
+              onPressed: onDismiss,
+            ),
+          ],
         ),
       ),
     );
@@ -736,59 +638,39 @@ class _AnalysisReviewScreenState extends State<AnalysisReviewScreen> {
 
   Widget _buildSummaryAndFilters() {
     return Container(
-      color: Colors.white,
+      color: _colors.surfaceContainerLow,
       padding: const EdgeInsets.fromLTRB(16, 12, 16, 12),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
           Row(
             children: [
-              const Icon(Icons.auto_awesome, color: primaryPurple, size: 20),
+              Icon(Icons.auto_awesome, color: _colors.primary, size: 20),
               const SizedBox(width: 8),
-              Text(
-                '${_items.length} elementos identificados',
-                style: const TextStyle(
-                  fontWeight: FontWeight.bold,
-                  fontSize: 16,
-                ),
-              ),
-              const Spacer(),
-              Text(
-                '$_taskCount T • $_reminderCount R • $_eventCount E',
-                style: const TextStyle(
-                  color: Colors.grey,
-                  fontSize: 12,
-                  fontWeight: FontWeight.w600,
+              Expanded(
+                child: Text(
+                  _items.length == 1
+                      ? '1 actividad por revisar'
+                      : '${_items.length} actividades por revisar',
+                  style: const TextStyle(
+                    fontWeight: FontWeight.bold,
+                    fontSize: 16,
+                  ),
                 ),
               ),
             ],
           ),
           const SizedBox(height: 10),
-          SingleChildScrollView(
-            scrollDirection: Axis.horizontal,
-            child: Row(
-              children: [
-                _buildFilterChip(
-                  'Todos (${_items.length})',
-                  'all',
-                  Colors.black87,
-                ),
-                const SizedBox(width: 8),
-                _buildFilterChip('Tareas ($_taskCount)', 'task', primaryPurple),
-                const SizedBox(width: 8),
-                _buildFilterChip(
-                  'Recordatorios ($_reminderCount)',
-                  'reminder',
-                  reminderAmber,
-                ),
-                const SizedBox(width: 8),
-                _buildFilterChip(
-                  'Eventos ($_eventCount)',
-                  'event',
-                  tertiaryBlue,
-                ),
-              ],
-            ),
+          Wrap(
+            spacing: 8,
+            children: [
+              _buildFilterChip('Todos (${_items.length})', 'all', _colors.onSurface),
+              _buildFilterChip('Tareas ($_taskCount)', 'task', primaryPurple),
+              _buildFilterChip(
+                'Recordatorios ($_reminderCount)', 'reminder', reminderAmber,
+              ),
+              _buildFilterChip('Eventos ($_eventCount)', 'event', tertiaryBlue),
+            ],
           ),
         ],
       ),
@@ -797,16 +679,17 @@ class _AnalysisReviewScreenState extends State<AnalysisReviewScreen> {
 
   Widget _buildFilterChip(String label, String type, Color activeColor) {
     final isSelected = _selectedFilter == type;
+    final accent = _readableAccent(activeColor);
     return ChoiceChip(
-      label: Text(label),
+      label: Text(label, maxLines: 2, overflow: TextOverflow.ellipsis),
       selected: isSelected,
-      selectedColor: activeColor.withValues(alpha: 0.15),
+      selectedColor: accent.withValues(alpha: 0.15),
       labelStyle: TextStyle(
-        color: isSelected ? activeColor : Colors.black87,
+        color: isSelected ? accent : _colors.onSurface,
         fontWeight: isSelected ? FontWeight.bold : FontWeight.normal,
         fontSize: 12,
       ),
-      side: BorderSide(color: isSelected ? activeColor : Colors.grey.shade300),
+      side: BorderSide(color: isSelected ? accent : _colors.outlineVariant),
       onSelected: (_) => setState(() => _selectedFilter = type),
     );
   }
@@ -841,7 +724,7 @@ class _AnalysisReviewScreenState extends State<AnalysisReviewScreen> {
         borderRadius: BorderRadius.circular(16),
         side: BorderSide(color: typeColor.withValues(alpha: 0.25), width: 1.2),
       ),
-      color: Colors.white,
+      color: _colors.surfaceContainerLow,
       child: Padding(
         padding: const EdgeInsets.all(16),
         child: Column(
@@ -849,54 +732,24 @@ class _AnalysisReviewScreenState extends State<AnalysisReviewScreen> {
           children: [
             Row(
               children: [
-                Container(
-                  padding: const EdgeInsets.symmetric(
-                    horizontal: 10,
-                    vertical: 4,
-                  ),
-                  decoration: BoxDecoration(
-                    color: typeColor.withValues(alpha: 0.12),
-                    borderRadius: BorderRadius.circular(12),
-                  ),
-                  child: Row(
-                    mainAxisSize: MainAxisSize.min,
-                    children: [
-                      Icon(typeIcon, size: 14, color: typeColor),
-                      const SizedBox(width: 5),
-                      Text(
-                        item.typeLabel.toUpperCase(),
-                        style: TextStyle(
-                          color: typeColor,
-                          fontSize: 11,
-                          fontWeight: FontWeight.bold,
-                          letterSpacing: 0.5,
-                        ),
-                      ),
-                    ],
+                Expanded(
+                  child: Align(
+                    alignment: AlignmentDirectional.centerStart,
+                    child: _buildDataBadge(
+                      icon: typeIcon,
+                      label: item.typeLabel.toUpperCase(),
+                      color: typeColor,
+                    ),
                   ),
                 ),
-                const Spacer(),
                 IconButton(
-                  icon: const Icon(
-                    Icons.edit_outlined,
-                    size: 20,
-                    color: Colors.black54,
-                  ),
+                  icon: const Icon(Icons.edit_outlined),
                   tooltip: 'Editar',
-                  padding: EdgeInsets.zero,
-                  constraints: const BoxConstraints(),
                   onPressed: () => _showEditDialog(item, originalIndex),
                 ),
-                const SizedBox(width: 14),
                 IconButton(
-                  icon: const Icon(
-                    Icons.delete_outline,
-                    size: 20,
-                    color: Colors.redAccent,
-                  ),
+                  icon: const Icon(Icons.delete_outline, color: Colors.redAccent),
                   tooltip: 'Eliminar',
-                  padding: EdgeInsets.zero,
-                  constraints: const BoxConstraints(),
                   onPressed: () => _deleteItem(filteredIndex),
                 ),
               ],
@@ -907,7 +760,6 @@ class _AnalysisReviewScreenState extends State<AnalysisReviewScreen> {
               style: const TextStyle(
                 fontSize: 17,
                 fontWeight: FontWeight.bold,
-                color: Colors.black87,
               ),
             ),
             if (item.description.isNotEmpty &&
@@ -916,7 +768,6 @@ class _AnalysisReviewScreenState extends State<AnalysisReviewScreen> {
               Text(
                 item.description,
                 style: const TextStyle(
-                  color: Colors.black54,
                   fontSize: 13,
                   height: 1.3,
                 ),
@@ -984,24 +835,27 @@ class _AnalysisReviewScreenState extends State<AnalysisReviewScreen> {
     required String label,
     required Color color,
   }) {
+    final accent = _readableAccent(color);
     return Container(
       padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
       decoration: BoxDecoration(
-        color: color.withValues(alpha: 0.08),
+        color: accent.withValues(alpha: 0.08),
         borderRadius: BorderRadius.circular(8),
-        border: Border.all(color: color.withValues(alpha: 0.3), width: 0.8),
+        border: Border.all(color: accent.withValues(alpha: 0.3), width: 0.8),
       ),
       child: Row(
         mainAxisSize: MainAxisSize.min,
         children: [
           Icon(icon, size: 13, color: color),
           const SizedBox(width: 4),
-          Text(
-            label,
-            style: TextStyle(
-              color: color,
-              fontSize: 11,
-              fontWeight: FontWeight.w600,
+          Flexible(
+            child: Text(
+              label,
+              style: TextStyle(
+                color: accent,
+                fontSize: 11,
+                fontWeight: FontWeight.w600,
+              ),
             ),
           ),
         ],
@@ -1009,35 +863,47 @@ class _AnalysisReviewScreenState extends State<AnalysisReviewScreen> {
     );
   }
 
+  Color _readableAccent(Color color) {
+    return _colors.brightness == Brightness.dark
+        ? Color.lerp(color, _colors.onSurface, 0.38)!
+        : color;
+  }
+
   Widget _buildEmptyState() {
     return Center(
       child: Padding(
         padding: const EdgeInsets.all(32),
         child: Column(
-          mainAxisAlignment: MainAxisAlignment.center,
+          mainAxisSize: MainAxisSize.min,
           children: [
-            Icon(Icons.inbox_outlined, size: 64, color: Colors.grey.shade400),
-            const SizedBox(height: 16),
-            const Text(
-              'No hay elementos en esta categoría',
-              style: TextStyle(
-                fontSize: 16,
-                fontWeight: FontWeight.bold,
-                color: Colors.black87,
-              ),
+            LightyearEmblem(
+              icon: _items.isEmpty ? Icons.rocket_launch_rounded : Icons.search_rounded,
             ),
-            const SizedBox(height: 8),
-            const Text(
-              'Puedes agregar un nuevo elemento manualmente tocando el botón "+".',
+            const SizedBox(height: 12),
+            Text(
+              _items.isEmpty ? 'Aún no hay actividades' : 'Sin actividades en este filtro',
               textAlign: TextAlign.center,
-              style: TextStyle(color: Colors.grey, fontSize: 13),
+              style: Theme.of(context).textTheme.titleMedium,
             ),
-            const SizedBox(height: 20),
-            OutlinedButton.icon(
-              icon: const Icon(Icons.add),
-              label: const Text('Agregar elemento'),
-              onPressed: _addNewItem,
-            ),
+            if (_items.isEmpty && _hasAudio) ...[
+              const SizedBox(height: 8),
+              const Text(
+                'Puedes guardar la nota de voz o agregar una actividad.',
+                textAlign: TextAlign.center,
+              ),
+            ],
+            const SizedBox(height: 16),
+            if (_items.isEmpty)
+              OutlinedButton.icon(
+                icon: const Icon(Icons.add),
+                label: const Text('Agregar actividad'),
+                onPressed: _addNewItem,
+              )
+            else
+              OutlinedButton(
+                onPressed: () => setState(() => _selectedFilter = 'all'),
+                child: const Text('Ver todas'),
+              ),
           ],
         ),
       ),
@@ -1048,7 +914,7 @@ class _AnalysisReviewScreenState extends State<AnalysisReviewScreen> {
     return Container(
       padding: const EdgeInsets.all(16),
       decoration: BoxDecoration(
-        color: Colors.white,
+        color: _colors.surfaceContainerLow,
         boxShadow: [
           BoxShadow(
             color: Colors.black.withValues(alpha: 0.06),
@@ -1057,69 +923,62 @@ class _AnalysisReviewScreenState extends State<AnalysisReviewScreen> {
           ),
         ],
       ),
-      child: Row(
-        children: [
-          Expanded(
-            flex: 1,
-            child: OutlinedButton(
-              style: OutlinedButton.styleFrom(
-                minimumSize: const Size(0, 52),
-                shape: RoundedRectangleBorder(
-                  borderRadius: BorderRadius.circular(14),
-                ),
-                side: BorderSide(color: Colors.grey.shade400),
+      child: LayoutBuilder(
+        builder: (context, constraints) {
+          final scale = MediaQuery.textScalerOf(context).scale(16) / 16;
+          final cancel = OutlinedButton(
+            style: OutlinedButton.styleFrom(
+              minimumSize: const Size(0, 48),
+              shape: RoundedRectangleBorder(
+                borderRadius: BorderRadius.circular(14),
               ),
-              onPressed: _isSaving ? null : _confirmDiscardAndExit,
-              child: const Text(
-                'Cancelar',
-                style: TextStyle(
-                  color: Colors.black87,
-                  fontWeight: FontWeight.bold,
-                ),
+              side: BorderSide(color: Colors.grey.shade400),
+            ),
+            onPressed: _isSaving ? null : _confirmDiscardAndExit,
+            child: const Text('Cancelar', textAlign: TextAlign.center),
+          );
+          final save = ElevatedButton.icon(
+            style: ElevatedButton.styleFrom(
+              backgroundColor: primaryPurple,
+              foregroundColor: Colors.white,
+              minimumSize: const Size(0, 48),
+              shape: RoundedRectangleBorder(
+                borderRadius: BorderRadius.circular(14),
               ),
             ),
-          ),
-          const SizedBox(width: 12),
-          Expanded(
-            flex: 2,
-            child: ElevatedButton.icon(
-              style: ElevatedButton.styleFrom(
-                backgroundColor: primaryPurple,
-                minimumSize: const Size(0, 52),
-                shape: RoundedRectangleBorder(
-                  borderRadius: BorderRadius.circular(14),
-                ),
-                elevation: 2,
-              ),
-              onPressed: _isSaving ? null : _promptSaveConfirmation,
-              icon: _isSaving
-                  ? const SizedBox(
-                      width: 18,
-                      height: 18,
-                      child: CircularProgressIndicator(
-                        color: Colors.white,
-                        strokeWidth: 2,
-                      ),
-                    )
-                  : const Icon(
-                      Icons.cloud_upload_outlined,
-                      color: Colors.white,
-                    ),
-              label: Text(
-                _isSaving
-                    ? 'Guardando...'
-                    : _items.isEmpty && _hasAudio
-                        ? 'Guardar nota de voz'
-                        : 'Confirmar y Guardar (${_items.length})',
-                style: const TextStyle(
-                  color: Colors.white,
-                  fontSize: 15,
-                  fontWeight: FontWeight.bold,
-                ),
-              ),
+            onPressed: _isSaving ? null : _promptSaveConfirmation,
+            icon: _isSaving
+                ? const SizedBox(
+                    width: 18,
+                    height: 18,
+                    child: CircularProgressIndicator(strokeWidth: 2),
+                  )
+                : const Icon(Icons.cloud_upload_outlined),
+            label: Text(
+              _isSaving
+                  ? 'Guardando…'
+                  : _items.isEmpty && _hasAudio
+                      ? 'Guardar nota de voz'
+                      : 'Confirmar y guardar (${_items.length})',
+              textAlign: TextAlign.center,
             ),
-          ),
-        ],
+          );
+
+          if (constraints.maxWidth < 360 * scale) {
+            return Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [save, const SizedBox(height: 8), cancel],
+            );
+          }
+
+          return Row(
+            children: [
+              Expanded(child: cancel),
+              const SizedBox(width: 12),
+              Expanded(flex: 2, child: save),
+            ],
+          );
+        },
       ),
     );
   }

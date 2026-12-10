@@ -6,6 +6,7 @@ import logging
 import os
 import re
 from typing import Any
+from zoneinfo import ZoneInfo
 
 from dotenv import load_dotenv
 from groq import Groq
@@ -17,6 +18,7 @@ logger = logging.getLogger("uvicorn.error")
 
 _GROQ_CLIENT: Groq | None = None
 MAX_RECURRING_ITEMS = 16
+MEXICO_TZ = ZoneInfo("America/Mexico_City")
 
 MONTHS = {
     "enero": 1,
@@ -60,6 +62,10 @@ SPANISH_NUMBERS = {
     "diez": 10,
     "once": 11,
     "doce": 12,
+    "trece": 13,
+    "catorce": 14,
+    "quince": 15,
+    "veinte": 20,
     "veinticuatro": 24,
 }
 
@@ -86,14 +92,16 @@ def _get_groq_client() -> Groq | None:
     return _GROQ_CLIENT
 
 
-def parse_reference_date(ref_date_str: str | None) -> datetime.date:
-    """Parsea la fecha de referencia en formato YYYY-MM-DD o devuelve la fecha actual."""
+def parse_reference_date(
+    ref_date_str: str | None, *, today: datetime.date | None = None
+) -> datetime.date:
+    """Usa la referencia solicitada o el día civil de Ciudad de México."""
     if ref_date_str:
         try:
             return datetime.date.fromisoformat(ref_date_str.strip())
         except ValueError:
             logger.warning("Fecha de referencia inválida '%s', usando hoy", ref_date_str)
-    return datetime.date.today()
+    return today if today is not None else datetime.datetime.now(MEXICO_TZ).date()
 
 def _parse_number_token(token: str) -> int | None:
     """Convierte un token numérico en dígitos o palabra en español a entero."""
@@ -101,6 +109,25 @@ def _parse_number_token(token: str) -> int | None:
     if clean.isdigit():
         return int(clean)
     return SPANISH_NUMBERS.get(clean)
+
+def _extract_relative_deadline(
+    clause: str, reference_time: datetime.datetime
+) -> tuple[str, str] | None:
+    """Resuelve plazos futuros expresados en minutos u horas."""
+    numbers = "|".join(SPANISH_NUMBERS)
+    match = re.search(
+        rf"\b(?:dentro\s+de|en)\s+(\d{{1,4}}|{numbers})\s+(minutos?|horas?)\b",
+        clause.lower(),
+    )
+    if not match:
+        return None
+    amount = _parse_number_token(match.group(1))
+    if amount is None:
+        return None
+    minutes = amount if match.group(2).startswith("minuto") else amount * 60
+    deadline = reference_time + datetime.timedelta(minutes=minutes)
+    return deadline.date().isoformat(), deadline.strftime("%H:%M")
+
 
 def _extract_broad_date(clause: str, ref_date: datetime.date) -> tuple[str | None, str | None]:
     """Resuelve menciones amplias como 'en enero' o 'en 2027' al primer día del periodo."""
@@ -153,7 +180,7 @@ def _infer_date_from_time(
     if date_str is not None or not time_str:
         return date_str, False
 
-    current_dt = now_dt or datetime.datetime.now()
+    current_dt = now_dt or datetime.datetime.now(MEXICO_TZ).replace(tzinfo=None)
     try:
         hour, minute = [int(part) for part in time_str.split(":")[:2]]
         candidate = datetime.datetime(
@@ -331,6 +358,10 @@ def _sanitize_items(
     """Valida, limpia, expande recurrencias y normaliza cada elemento."""
     sanitized: list[ExtractedItem] = []
     seen: set[tuple[str, str, str | None, str | None]] = set()
+    current_dt = now_dt or datetime.datetime.now(MEXICO_TZ).replace(tzinfo=None)
+    reference_time = datetime.datetime.combine(ref_date, current_dt.time())
+    single_clause = len(raw_items) == 1 and len(_split_clauses(raw_text)) == 1
+    normalized_text = " ".join(raw_text.casefold().split())
 
     for raw_item in raw_items:
         if not isinstance(raw_item, dict):
@@ -345,25 +376,27 @@ def _sanitize_items(
             continue
 
         description = str(raw_item.get("description", "")).strip() or title
-        clause_context = f"{title} {description}"
-        if len(raw_items) == 1 and raw_text:
-            clause_context += f" {raw_text}"
+        excerpt = " ".join(str(raw_item.get("source_excerpt") or "").casefold().split())
+        context = f"{title} {description}"
+        if single_clause:
+            context = raw_text
+        elif excerpt and excerpt in normalized_text:
+            context = excerpt
 
-        # Expande series continuas tanto si vienen de Groq como de reglas, aceptando números en letra.
+        already_expanded = bool(re.search(r"\(\d+/\d+\)$", title)) or title.startswith(
+            "Generar más recordatorios:"
+        )
+        relative_deadline = _extract_relative_deadline(context, reference_time)
+        spoken_date, _ = _extract_relative_date(context, ref_date)
         candidate_items = [raw_item]
-        if re.search(RECURRING_PATTERN, clause_context.lower()):
-            already_numbered = bool(re.search(r"\(\d+/\d+\)$", title))
-            if not already_numbered:
-                candidate_items = _expand_recurring_clause(
-                    clause_context,
-                    {
-                        **raw_item,
-                        "type": raw_type,
-                        "title": title,
-                        "description": description,
-                    },
-                    ref_date,
-                )
+        if not already_expanded and re.search(RECURRING_PATTERN, context.lower()):
+            base_item = {**raw_item, "type": raw_type, "title": title, "description": description}
+            if relative_deadline:
+                base_item["date"], base_item["time"] = relative_deadline
+            elif spoken_date:
+                base_item["date"] = spoken_date
+            candidate_items = _expand_recurring_clause(context, base_item, ref_date)
+        preserve_occurrence = already_expanded or len(candidate_items) > 1
 
         for item in candidate_items:
             item_type = str(item.get("type", raw_type)).strip().lower()
@@ -402,12 +435,10 @@ def _sanitize_items(
             if len(raw_items) == 1 and raw_text:
                 item_context += f" {raw_text}"
 
-            if date_str is not None:
-                rel_date, _ = _extract_relative_date(item_context, ref_date)
-                if rel_date:
-                    date_str = rel_date
-            else:
-                broad_date, broad_note = _extract_broad_date(item_context, ref_date)
+            if not preserve_occurrence and spoken_date:
+                date_str = spoken_date
+            if date_str is None:
+                broad_date, broad_note = _extract_broad_date(context, ref_date)
                 if broad_date:
                     date_str = broad_date
                     if broad_note and broad_note not in item_desc:
@@ -423,8 +454,11 @@ def _sanitize_items(
                         h, m = int(match_time.group(1)), match_time.group(2)
                         time_str = f"{h:02d}:{m}"
 
+            if not preserve_occurrence and relative_deadline:
+                date_str, time_str = relative_deadline
+
             date_str, was_inferred = _infer_date_from_time(
-                date_str, time_str, ref_date, now_dt=now_dt
+                date_str, time_str, ref_date, now_dt=current_dt
             )
             if was_inferred and date_str and "fecha inferida" not in item_desc.lower():
                 item_desc = f"{item_desc} (fecha inferida: {date_str})"
@@ -458,7 +492,9 @@ def _sanitize_items(
     return sanitized
 
 
-def _analyze_with_groq(text: str, ref_date: datetime.date) -> list[ExtractedItem] | None:
+def _analyze_with_groq(
+    text: str, ref_date: datetime.date, *, now_dt: datetime.datetime
+) -> list[ExtractedItem] | None:
     """Intenta analizar la transcripción usando un modelo LLM en Groq."""
     client = _get_groq_client()
     if not client:
@@ -466,7 +502,12 @@ def _analyze_with_groq(text: str, ref_date: datetime.date) -> list[ExtractedItem
 
     system_prompt = f"""Eres un analizador semántico experto de transcripciones de voz personales en español.
 Tu función es identificar y extraer tareas ('task'), recordatorios ('reminder') y eventos ('event').
-La fecha de referencia para hoy es: {ref_date.isoformat()} ({ref_date.strftime('%A, %d de %B de %Y')}).
+La fecha de referencia para hoy es: {ref_date.isoformat()}.
+La hora de referencia es {now_dt.strftime('%H:%M')} en Ciudad de México.
+Para plazos como «dentro de tres minutos» o «en dos horas», suma el plazo a esta fecha
+y hora. Si el resultado cruza medianoche, usa la fecha del día siguiente.
+Incluye en source_excerpt un fragmento textual de la transcripción que corresponda
+solo a esa actividad, incluyendo su frase temporal cuando exista.
 
 Debes cumplir estrictamente las siguientes 15 reglas de extracción:
 1. No inventar tareas, eventos, recordatorios, fechas, horas ni detalles que no estén respaldados por la transcripción.
@@ -495,11 +536,12 @@ Formato esperado:
       "priority": "high" | "medium" | "low" | null,
       "date": "YYYY-MM-DD" | null,
       "time": "HH:mm" | null,
-      "status": "pending" | "completed" | "cancelled"
+      "status": "pending" | "completed" | "cancelled",
+      "source_excerpt": "fragmento textual de esa actividad"
     }}
   ]
 }}
-Todos los 7 campos deben estar siempre presentes.
+Incluye todos los campos en cada elemento.
 """
 
     models_to_try = [
@@ -526,7 +568,7 @@ Todos los 7 campos deben estar siempre presentes.
             parsed = json.loads(raw_content)
             items_raw = parsed.get("items", [])
             if isinstance(items_raw, list):
-                return _sanitize_items(items_raw, ref_date, raw_text=text)
+                return _sanitize_items(items_raw, ref_date, raw_text=text, now_dt=now_dt)
         except Exception as exc:
             logger.warning("Fallo al consultar Groq (%s): %s", model_name, exc)
 
@@ -537,10 +579,12 @@ def _extract_relative_date(clause: str, ref_date: datetime.date) -> tuple[str | 
     """Extrae fecha relativa o explícita de una cláusula y devuelve (fecha_iso, clausula_limpia)."""
     clause_lower = clause.lower()
 
-    if "pasado mañana" in clause_lower:
+    # «De la mañana» indica el periodo del día, no una fecha relativa.
+    date_context = re.sub(r"\b(?:de|por|en)\s+la\s+mañana\b", "", clause_lower)
+    if re.search(r"\bpasado mañana\b", date_context):
         d = ref_date + datetime.timedelta(days=2)
         return d.isoformat(), clause
-    if "mañana" in clause_lower:
+    if re.search(r"\bmañana\b", date_context):
         d = ref_date + datetime.timedelta(days=1)
         return d.isoformat(), clause
     if "hoy mismo" in clause_lower or " hoy" in clause_lower or clause_lower.startswith("hoy"):
@@ -710,14 +754,9 @@ def _clean_title(text: str) -> str:
     return "Elemento"
 
 
-def _analyze_with_rules(text: str, ref_date: datetime.date) -> list[ExtractedItem]:
-    """Motor de análisis determinista basado en reglas y PLN en español (cumple reglas 1-15)."""
-    text_clean = text.strip()
-    if not text_clean:
-        return []
-
+def _split_clauses(text: str) -> list[str]:
     split_pattern = r"(?<=[.!?])\s+|;\s*|\s+(?:y además|y también|por otro lado|asimismo|y tengo que|y debo|y hay que)\s+"
-    raw_clauses = re.split(split_pattern, text_clean)
+    raw_clauses = re.split(split_pattern, text.strip())
 
     clauses: list[str] = []
     for c in raw_clauses:
@@ -730,6 +769,14 @@ def _analyze_with_rules(text: str, ref_date: datetime.date) -> list[ExtractedIte
             if sp:
                 clauses.append(sp)
 
+    return clauses
+
+
+def _analyze_with_rules(
+    text: str, ref_date: datetime.date, *, now_dt: datetime.datetime
+) -> list[ExtractedItem]:
+    """Motor de análisis determinista basado en reglas en español."""
+    reference_time = datetime.datetime.combine(ref_date, now_dt.time())
     extracted: list[dict[str, Any]] = []
 
     task_verbs = [
@@ -754,7 +801,7 @@ def _analyze_with_rules(text: str, ref_date: datetime.date) -> list[ExtractedIte
         r"\b(?:entrega del?|pago del?|llamada a|revisión del?|envío del?|organización del?|limpieza del?|pedido del?)\b",
     ]
     reminder_triggers = [
-        r"\b(?:cumpleaños de|aniversario de|recordar|no olvidar|tener presente|acordarme de|acordarse de|recordatorio)\b",
+        r"\b(?:cumpleaños de|aniversario de|recordar|recu[ée]rdame|no olvidar|tener presente|acordarme de|acordarse de|recordatorio)\b",
         r"\b(?:fecha importante|día importante)\b",
         r"\b(?:tomar|medicina|medicamento|pastilla|paracetamol|dosis)\b",
     ]
@@ -763,12 +810,14 @@ def _analyze_with_rules(text: str, ref_date: datetime.date) -> list[ExtractedIte
         r"\b(?:tuvimos reunión|tenemos reunión|habrá reunión)\b",
     ]
 
-    for clause in clauses:
+    for clause in _split_clauses(text):
         clause_lower = clause.lower()
 
         is_reminder = any(re.search(p, clause_lower) for p in reminder_triggers)
         is_event = any(re.search(p, clause_lower) for p in event_triggers)
-        is_task = any(re.search(p, clause_lower) for p in task_verbs)
+        is_task = bool(re.match(r"^tarea\b", clause_lower)) or any(
+            re.search(p, clause_lower) for p in task_verbs
+        )
 
         if not (is_reminder or is_event or is_task):
             continue
@@ -787,11 +836,14 @@ def _analyze_with_rules(text: str, ref_date: datetime.date) -> list[ExtractedIte
             date_val, broad_note = _extract_broad_date(clause, ref_date)
 
         time_val = _extract_time(clause)
+        deadline = _extract_relative_deadline(clause, reference_time)
+        if deadline:
+            date_val, time_val = deadline
         priority_val = _extract_priority(clause)
         status_val = _resolve_item_status(
             item_type=item_type,
             context_lower=clause_lower,
-            date_str=date_str if False else date_val,
+            date_str=date_val,
             ref_date=ref_date,
             raw_status="",
         )
@@ -824,19 +876,24 @@ def _analyze_with_rules(text: str, ref_date: datetime.date) -> list[ExtractedIte
         else:
             extracted.append(base_dict)
 
-    return _sanitize_items(extracted, ref_date, raw_text=text)
+    return _sanitize_items(extracted, ref_date, raw_text=text, now_dt=now_dt)
 
-def analyze_transcription(text: str, reference_date: str | None = None) -> dict[str, Any]:
+def analyze_transcription(
+    text: str, reference_date: str | None = None, *, now_dt: datetime.datetime | None = None
+) -> dict[str, Any]:
     """Punto de entrada principal para analizar una transcripción."""
-    ref_date = parse_reference_date(reference_date)
+    current_dt = now_dt or datetime.datetime.now(MEXICO_TZ)
+    if current_dt.tzinfo is not None:
+        current_dt = current_dt.astimezone(MEXICO_TZ).replace(tzinfo=None)
+    ref_date = parse_reference_date(reference_date, today=current_dt.date())
 
     if not text or not text.strip():
         return {"items": []}
 
-    groq_items = _analyze_with_groq(text, ref_date)
+    groq_items = _analyze_with_groq(text, ref_date, now_dt=current_dt)
     if groq_items is not None:
         if len(groq_items) == 0:
-            rule_items = _analyze_with_rules(text, ref_date)
+            rule_items = _analyze_with_rules(text, ref_date, now_dt=current_dt)
             if rule_items:
                 logger.info(
                     "Groq devolvió 0 elementos; respaldo de reglas extrajo %d",
@@ -847,6 +904,6 @@ def analyze_transcription(text: str, reference_date: str | None = None) -> dict[
         return {"items": [item.model_dump() for item in groq_items]}
 
     logger.info("Analizando transcripción con motor basado en reglas y PLN local...")
-    rule_items = _analyze_with_rules(text, ref_date)
+    rule_items = _analyze_with_rules(text, ref_date, now_dt=current_dt)
     logger.info("Análisis completado con reglas: %d elementos extraídos", len(rule_items))
     return {"items": [item.model_dump() for item in rule_items]}
