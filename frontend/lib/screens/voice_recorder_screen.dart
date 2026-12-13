@@ -7,6 +7,7 @@ import '../services/transcription_api_service.dart';
 import '../widgets/transcription_panel.dart';
 import 'package:just_audio/just_audio.dart';
 import 'package:flutter/foundation.dart' show kIsWeb;
+import 'text_capture_screen.dart';
 import 'user_profile_screen.dart';
 
 /// Pantalla principal que gestiona el módulo de notas de voz de Bitácora Lightyear.
@@ -452,6 +453,16 @@ class _VoiceRecorderScreenState extends State<VoiceRecorderScreen> {
               textAlign: TextAlign.center,
               style: theme.textTheme.bodySmall,
               semanticsLabel: _starting ? 'Abriendo el micrófono' : null,
+            ),
+            const SizedBox(height: 12),
+            OutlinedButton.icon(
+              onPressed: _starting
+                  ? null
+                  : () => Navigator.of(context).push<void>(
+                        MaterialPageRoute(builder: (_) => const TextCaptureScreen()),
+                      ),
+              icon: const Icon(Icons.edit_note_rounded),
+              label: const Text('Escribir o pegar texto'),
             ),
           ],
         ),

@@ -321,7 +321,9 @@ class _AnalysisReviewScreenState extends State<AnalysisReviewScreen> {
     } catch (e) {
       if (!mounted) return;
 
-      const errorMsg = 'No pudimos confirmar el guardado. Revisa el historial antes de volver a intentarlo.';
+      final errorMsg = _hasAudio
+          ? 'No pudimos confirmar el guardado. Revisa el historial antes de volver a intentarlo.'
+          : 'No pudimos confirmar el guardado. Revisa tus actividades antes de volver a intentarlo.';
       setState(() {
         _storageErrorMessage = errorMsg;
       });

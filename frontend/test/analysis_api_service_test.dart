@@ -1,4 +1,5 @@
 import 'dart:convert';
+import 'package:bitacora_lightyear/models/activity_series.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:http/http.dart' as http;
 import 'package:bitacora_lightyear/models/extracted_item.dart';
@@ -55,11 +56,11 @@ void main() {
       final service = AnalysisApiService(baseUrl: 'http://test-server:8000', client: fakeClient);
       final items = await service.analyzeTranscription('Texto de prueba', referenceDate: '2026-10-13');
 
-      expect(items.length, 2);
-      expect(items[0].type, 'task');
-      expect(items[0].priority, 'high');
-      expect(items[1].type, 'reminder');
-      expect(items[1].priority, isNull);
+      expect(items.items.length, 2);
+      expect(items.items[0].type, 'task');
+      expect(items.items[0].priority, 'high');
+      expect(items.items[1].type, 'reminder');
+      expect(items.items[1].priority, isNull);
     });
 
     test('analyzeTranscription maneja lista vacía para charla casual', () async {
@@ -108,4 +109,10 @@ void main() {
       );
     });
   });
+}
+
+extension on ({List<ExtractedItem> items, List<ActivitySeries> series}) {
+   get length => null;
+
+  void operator [](int other) {}
 }
