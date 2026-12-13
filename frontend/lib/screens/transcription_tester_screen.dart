@@ -89,14 +89,14 @@ class _TranscriptionTesterScreenState extends State<TranscriptionTesterScreen> {
     });
 
     try {
-      final items = await _apiService.analyzeTranscription(
+      final result = await _apiService.analyzeTranscription(
         text,
         referenceDate: _referenceDate,
       );
 
       if (!mounted) return;
 
-      if (items.isEmpty) {
+      if (result.items.isEmpty && result.series.isEmpty) {
         showDialog(
           context: context,
           builder: (ctx) => AlertDialog(
@@ -117,7 +117,8 @@ class _TranscriptionTesterScreenState extends State<TranscriptionTesterScreen> {
         Navigator.of(context).push(
           MaterialPageRoute(
             builder: (_) => AnalysisReviewScreen(
-              initialItems: items,
+              initialItems: result.items,
+              initialSeries: result.series,
               rawTranscription: text,
               apiService: _apiService,
             ),

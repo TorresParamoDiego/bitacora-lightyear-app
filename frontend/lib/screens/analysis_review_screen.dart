@@ -1,5 +1,7 @@
 import 'package:flutter/material.dart';
 import '../models/extracted_item.dart';
+import '../models/activity_series.dart';
+import '../widgets/activity_series_editor.dart';
 import '../models/notification_preferences.dart';
 import '../services/analysis_api_service.dart';
 import '../services/notification_schedule_service.dart';
@@ -15,12 +17,14 @@ class AnalysisReviewScreen extends StatefulWidget {
   const AnalysisReviewScreen({
     super.key,
     required this.initialItems,
+    this.initialSeries = const [],
     this.rawTranscription,
     this.audioPath,
     this.apiService,
   });
 
   final List<ExtractedItem> initialItems;
+  final List<ActivitySeries> initialSeries;
   final String? rawTranscription;
   final String? audioPath;
   final AnalysisApiService? apiService;
@@ -31,6 +35,17 @@ class AnalysisReviewScreen extends StatefulWidget {
 
 class _AnalysisReviewScreenState extends State<AnalysisReviewScreen> {
   late List<ExtractedItem> _items;
+  late final List<ActivitySeries> _series;
+  final Set<int> _includedSeries = {};
+
+  List<ActivitySeries> get _selectedSeries => [
+    for (var i = 0; i < _series.length; i++)
+      if (_includedSeries.contains(i)) _series[i],
+  ];
+
+  int get _totalToSave => _items.length + _selectedSeries.fold<int>(
+        0, (total, series) => total + series.count + (series.continuationReminder ? 1 : 0),
+      );
   late final AnalysisApiService _apiService;
   final Map<int, List<int>> _customOffsetsByIndex = {};
   TypeNotificationDefaults _typeDefaults = TypeNotificationDefaults();
@@ -50,6 +65,7 @@ class _AnalysisReviewScreenState extends State<AnalysisReviewScreen> {
   void initState() {
     super.initState();
     _items = List.from(widget.initialItems);
+    _series = List.of(widget.initialSeries);
     _apiService = widget.apiService ?? AnalysisApiService();
     _loadTypeDefaults();
   }
@@ -167,13 +183,6 @@ class _AnalysisReviewScreenState extends State<AnalysisReviewScreen> {
     }
   }
 
-  bool get _hasRecurringSeries => _items.any(
-        (item) =>
-            RegExp(r'\(\d+/\d+\)$').hasMatch(item.title.trim()) ||
-            item.title.toLowerCase().startsWith('generar más recordatorios:') ||
-            item.description.toLowerCase().contains('ocurrencia '),
-      );
-
   bool get _hasInferredOrBroadDate => _items.any(
         (item) =>
             item.description.toLowerCase().contains('fecha inferida') ||
@@ -184,105 +193,60 @@ class _AnalysisReviewScreenState extends State<AnalysisReviewScreen> {
 
   Future<void> _promptSaveConfirmation() async {
     if (_isSaving) return;
-    if (_items.isEmpty && !_hasAudio) {
+    final series = _selectedSeries;
+    final total = _totalToSave;
+    if (total == 0 && !_hasAudio) {
       ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(content: Text('No hay elementos para guardar.')),
+        const SnackBar(content: Text('Agrega una actividad o elige una serie para guardar.')),
       );
       return;
     }
-
-    final hasRecurring = _hasRecurringSeries;
-    final hasInferredDate = _hasInferredOrBroadDate;
 
     final confirmed = await showDialog<bool>(
       context: context,
       builder: (ctx) => AlertDialog(
         scrollable: true,
-        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
-        title: const Row(
-          children: [
-            Icon(Icons.cloud_upload_outlined, color: primaryPurple),
-            SizedBox(width: 8),
-            Expanded(
-              child: Text(
-                'Confirmar guardado',
-                style: TextStyle(fontWeight: FontWeight.bold),
-              ),
-            ),
-          ],
-        ),
+        title: const Text('Confirmar guardado'),
         content: Column(
           mainAxisSize: MainAxisSize.min,
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
-            Text(
-              _items.isEmpty
-                  ? '¿Guardar esta grabación como nota de voz?'
-                  : _items.length == 1
-                      ? '¿Guardar esta actividad?'
-                      : '¿Guardar estas ${_items.length} actividades?',
-            ),
-            if (hasRecurring || hasInferredDate) ...[
+            Text(total == 0
+                ? 'Se guardará la nota de voz.'
+                : total == 1 ? 'Se creará 1 actividad.' : 'Se crearán $total actividades.'),
+            if (series.isNotEmpty) ...[
               const SizedBox(height: 12),
-              Container(
-                padding: const EdgeInsets.all(10),
-                decoration: BoxDecoration(
-                  color: _colors.tertiaryContainer,
-                  borderRadius: BorderRadius.circular(10),
-                  border: Border.all(color: _colors.outlineVariant),
+              Text('Individuales · ${_items.length}'),
+              for (final entry in series)
+                Padding(
+                  padding: const EdgeInsets.only(top: 4),
+                  child: Text(
+                    '${entry.activity.title} · ${entry.count}'
+                    '${entry.continuationReminder ? ' y 1 aviso para continuar' : ''}',
+                  ),
                 ),
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    if (hasRecurring)
-                      const Text(
-                        '• Hay recordatorios que se repiten. Revisa que las fechas sean correctas.',
-                        style: TextStyle(fontSize: 12),
-                      ),
-                    if (hasInferredDate) ...[
-                      if (hasRecurring) const SizedBox(height: 4),
-                      const Text(
-                        '• Algunas fechas son aproximadas. Revísalas antes de guardar.',
-                        style: TextStyle(fontSize: 12),
-                      ),
-                    ],
-                  ],
-                ),
-              ),
+            ],
+            if (_series.length > series.length) ...[
+              const SizedBox(height: 12),
+              Text('Series omitidas · ${_series.length - series.length}'),
+            ],
+            if (_hasInferredOrBroadDate) ...[
+              const SizedBox(height: 12),
+              const Text('Algunas fechas de actividades individuales son aproximadas.'),
             ],
           ],
         ),
         actions: [
-          TextButton(
-            onPressed: () => Navigator.of(ctx).pop(false),
-            child: const Text('Cancelar'),
-          ),
-          ElevatedButton(
-            style: ElevatedButton.styleFrom(
-              backgroundColor: primaryPurple,
-              shape: RoundedRectangleBorder(
-                borderRadius: BorderRadius.circular(10),
-              ),
-            ),
-            onPressed: () => Navigator.of(ctx).pop(true),
-            child: const Text(
-              'Confirmar y Guardar',
-              style: TextStyle(
-                color: Colors.white,
-                fontWeight: FontWeight.bold,
-              ),
-            ),
-          ),
+          TextButton(onPressed: () => Navigator.pop(ctx, false), child: const Text('Volver a revisar')),
+          FilledButton(onPressed: () => Navigator.pop(ctx, true), child: const Text('Confirmar y guardar')),
         ],
       ),
     );
 
-    if (confirmed == true && mounted) {
-      await _executeSave();
-    }
+    if (confirmed == true && mounted) await _executeSave(series);
   }
 
-  Future<void> _executeSave() async {
+  Future<void> _executeSave(List<ActivitySeries> series) async {
     if (_isSaving) return;
     setState(() {
       _isSaving = true;
@@ -292,6 +256,7 @@ class _AnalysisReviewScreenState extends State<AnalysisReviewScreen> {
     try {
       final saved = await _apiService.saveConfirmedItems(
         _items,
+        series: series,
         audioPath: widget.audioPath,
         transcript: widget.rawTranscription,
         simulateError: false,
@@ -547,13 +512,14 @@ class _AnalysisReviewScreenState extends State<AnalysisReviewScreen> {
                                 ),
                                 dismissLabel: 'Cerrar error',
                               ),
+                            if (_series.isNotEmpty) _buildSeriesSection(),
                             if (_items.isNotEmpty) _buildSummaryAndFilters(),
                           ],
                         ),
                       ),
-                      if (items.isEmpty)
+                      if (items.isEmpty && (_series.isEmpty || _items.isNotEmpty))
                         SliverToBoxAdapter(child: _buildEmptyState())
-                      else
+                      else if (items.isNotEmpty)
                         SliverPadding(
                           padding: const EdgeInsets.symmetric(
                             horizontal: 16,
@@ -629,6 +595,94 @@ class _AnalysisReviewScreenState extends State<AnalysisReviewScreen> {
               icon: Icon(Icons.close, color: color),
               tooltip: dismissLabel,
               onPressed: onDismiss,
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
+  Future<void> _configureSeries(int index) async {
+    final edited = await editActivitySeries(context, _series[index]);
+    if (!mounted || edited == null) return;
+    setState(() => _series[index] = edited);
+  }
+
+  Widget _buildSeriesSection() {
+    final text = Theme.of(context).textTheme;
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(16, 12, 16, 12),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          Text('Series propuestas', style: text.titleLarge),
+          const SizedBox(height: 4),
+          const Text('Selecciona las series que quieres guardar. Cada una puede crear hasta 16 actividades.'),
+          for (var index = 0; index < _series.length; index++)
+            _buildSeriesCard(index),
+        ],
+      ),
+    );
+  }
+
+  Widget _buildSeriesCard(int index) {
+    final series = _series[index];
+    final included = _includedSeries.contains(index);
+    final canInclude = series.isReady && (included || _includedSeries.length < maxSelectedSeries);
+    final text = Theme.of(context).textTheme;
+    return Card(
+      margin: const EdgeInsets.only(top: 12),
+      child: Padding(
+        padding: const EdgeInsets.all(16),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            Row(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                const LightyearEmblem(icon: Icons.repeat_rounded),
+                const SizedBox(width: 8),
+                Expanded(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text(series.activity.typeLabel, style: text.labelLarge),
+                      Text(series.activity.title, style: text.titleMedium),
+                    ],
+                  ),
+                ),
+              ],
+            ),
+            if (series.activity.description.isNotEmpty) ...[
+              const SizedBox(height: 8),
+              Text(series.activity.description, style: text.bodySmall),
+            ],
+            const SizedBox(height: 8),
+            ActivitySeriesPreview(series: series),
+            Align(
+              alignment: AlignmentDirectional.centerStart,
+              child: OutlinedButton.icon(
+                onPressed: _isSaving ? null : () => _configureSeries(index),
+                icon: const Icon(Icons.edit_outlined),
+                label: const Text('Configurar serie'),
+              ),
+            ),
+            CheckboxListTile(
+              contentPadding: EdgeInsets.zero,
+              title: const Text('Incluir esta serie'),
+              subtitle: series.isReady && !canInclude
+                  ? const Text('Puedes guardar hasta 8 series por revisión.')
+                  : null,
+              value: included,
+              onChanged: _isSaving || !canInclude ? null : (value) {
+                setState(() {
+                  if (value == true) {
+                    _includedSeries.add(index);
+                  } else {
+                    _includedSeries.remove(index);
+                  }
+                });
+              },
             ),
           ],
         ),
@@ -957,9 +1011,9 @@ class _AnalysisReviewScreenState extends State<AnalysisReviewScreen> {
             label: Text(
               _isSaving
                   ? 'Guardando…'
-                  : _items.isEmpty && _hasAudio
+                  : _totalToSave == 0 && _hasAudio
                       ? 'Guardar nota de voz'
-                      : 'Confirmar y guardar (${_items.length})',
+                      : 'Confirmar y guardar (${_totalToSave})',
               textAlign: TextAlign.center,
             ),
           );

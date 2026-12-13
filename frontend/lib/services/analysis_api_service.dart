@@ -5,6 +5,7 @@ import 'package:supabase_flutter/supabase_flutter.dart';
 import '../core/config/api_config.dart';
 import '../models/activity_item.dart';
 import '../models/extracted_item.dart';
+import '../models/activity_series.dart';
 import 'audio_upload_helper.dart';
 
 class AnalysisApiException implements Exception {
@@ -34,16 +35,17 @@ class AnalysisApiService {
     };
   }
 
-  Future<List<ExtractedItem>> analyzeTranscription(
+  Future<({List<ExtractedItem> items, List<ActivitySeries> series})> analyzeTranscription(
     String text, {
     String? referenceDate,
   }) async {
     final trimmed = text.trim();
-    if (trimmed.isEmpty) return [];
+    if (trimmed.isEmpty) return (items: <ExtractedItem>[], series: <ActivitySeries>[]);
 
     final uri = Uri.parse('$_cleanBaseUrl/api/analysis');
     final payload = jsonEncode({
       'text': trimmed,
+      'group_series': true,
       if (referenceDate != null && referenceDate.isNotEmpty)
         'reference_date': referenceDate,
     });
@@ -55,14 +57,19 @@ class AnalysisApiService {
 
       if (response.statusCode >= 200 && response.statusCode < 300) {
         final decoded = jsonDecode(response.body);
-        if (decoded is Map<String, dynamic> && decoded['items'] is List) {
-          final list = decoded['items'] as List;
-          return list
+        if (decoded is Map<String, dynamic> &&
+            decoded['items'] is List && decoded['series'] is List) {
+          final items = (decoded['items'] as List)
               .whereType<Map<String, dynamic>>()
-              .map((item) => ExtractedItem.fromJson(item))
+              .map(ExtractedItem.fromJson)
               .toList();
+          final series = (decoded['series'] as List)
+              .whereType<Map<String, dynamic>>()
+              .map(ActivitySeries.fromJson)
+              .toList();
+          return (items: items, series: series);
         }
-        return [];
+        throw const AnalysisApiException('No pudimos leer la revisión del análisis.');
       }
 
       final errorBody = _parseError(response.body);
@@ -83,6 +90,7 @@ class AnalysisApiService {
 
   Future<({int count, List<ActivityItem> items})> saveConfirmedItems(
     List<ExtractedItem> items, {
+    List<ActivitySeries> series = const [],
     String? audioPath,
     String? userId,
     String? recordingId,
@@ -92,7 +100,7 @@ class AnalysisApiService {
   }) async {
     final path = audioPath;
     final hasAudio = path != null && path.isNotEmpty;
-    if (items.isEmpty && !hasAudio) {
+    if (items.isEmpty && series.isEmpty && !hasAudio) {
       return (count: 0, items: <ActivityItem>[]);
     }
     final uri = Uri.parse(
@@ -101,6 +109,7 @@ class AnalysisApiService {
 
     final payload = jsonEncode({
       'items': items.map((i) => i.toJson()).toList(),
+      if (series.isNotEmpty) 'series': series.map((s) => s.toJson()).toList(),
       if (userId != null) 'user_id': userId,
       if (recordingId != null) 'recording_id': recordingId,
       if (transcript != null) 'transcript': transcript, // Envía la transcripción

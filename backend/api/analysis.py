@@ -10,10 +10,12 @@ from core.deps import get_current_user_id
 from schemas.analysis import (
     AnalysisRequest,
     AnalysisResponse,
+    ExtractedItem,
     SaveItemsRequest,
     SaveItemsResponse,
 )
-from services.analysis_service import analyze_transcription
+from services.analysis_service import analyze_transcription, analyze_grouped_transcription
+from services.recurring_series import expand_confirmed_series
 from services.audio_service import delete_audio, save_audio
 from services.item_storage_service import save_items
 
@@ -33,7 +35,7 @@ async def analyze_text(
 ) -> AnalysisResponse:
     try:
         result = await run_in_threadpool(
-            analyze_transcription,
+            analyze_grouped_transcription if request.group_series else analyze_transcription,
             request.text,
             request.reference_date,
         )
@@ -46,6 +48,18 @@ async def analyze_text(
         ) from exc
 
 
+def _confirmed_items(
+    request: SaveItemsRequest,
+) -> tuple[list[ExtractedItem], dict[int, list[int]]]:
+    items = list(request.items)
+    offsets = dict(request.custom_offsets_by_index or {})
+    for series in request.series:
+        items.extend(expand_confirmed_series(series))
+        if series.continuation_reminder:
+            offsets[len(items) - 1] = [0]
+    return items, offsets
+
+
 @router.post(
     "/items",
     response_model=SaveItemsResponse,
@@ -56,13 +70,14 @@ async def create_items(
     user_id: str = Depends(get_current_user_id),
 ) -> SaveItemsResponse:
     try:
+        confirmed_items, offsets = _confirmed_items(request)
         count, saved = await run_in_threadpool(
             save_items,
-            request.items,
+            confirmed_items,
             user_id,
             request.recording_id,
             simulate_error=request.simulate_error,
-            custom_offsets_by_index=request.custom_offsets_by_index,
+            custom_offsets_by_index=offsets,
         )
         return SaveItemsResponse(
             saved_count=count,
@@ -101,17 +116,18 @@ async def create_items_with_audio(
         except ValidationError as exc:
             raise HTTPException(status_code=422, detail=exc.errors()) from exc
 
+        confirmed_items, offsets = _confirmed_items(request)
         transcript = (request.transcript or "").strip() or None
         audio_data = await save_audio(audio, user_id, transcript=transcript)
 
         try:
             count, saved = await run_in_threadpool(
                 save_items,
-                request.items,
+                confirmed_items,
                 user_id,
                 audio_data["id"],
                 simulate_error=request.simulate_error,
-                custom_offsets_by_index=request.custom_offsets_by_index,
+                custom_offsets_by_index=offsets,
             )
         except Exception:
             try:

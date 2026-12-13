@@ -10,14 +10,14 @@ from zoneinfo import ZoneInfo
 
 from dotenv import load_dotenv
 from groq import Groq
-from schemas.analysis import ExtractedItem
+from schemas.analysis import ExtractedItem, SeriesProposal, MAX_SERIES_OCCURRENCES
 
 load_dotenv()
 
 logger = logging.getLogger("uvicorn.error")
 
 _GROQ_CLIENT: Groq | None = None
-MAX_RECURRING_ITEMS = 16
+MAX_RECURRING_ITEMS = MAX_SERIES_OCCURRENCES
 MEXICO_TZ = ZoneInfo("America/Mexico_City")
 
 MONTHS = {
@@ -238,7 +238,7 @@ def _expand_recurring_clause(
         days_val = _parse_number_token(days_match.group(1))
         if days_val and days_val > 0:
             requested_count = (
-                int(datetime.timedelta(days=days_val) // step) + 1
+                int((datetime.timedelta(days=days_val) - datetime.timedelta(microseconds=1)) // step) + 1
                 if interval_match
                 else days_val
             )
@@ -354,6 +354,7 @@ def _sanitize_items(
     ref_date: datetime.date,
     raw_text: str = "",
     now_dt: datetime.datetime | None = None,
+    expand_recurring: bool = True,
 ) -> list[ExtractedItem]:
     """Valida, limpia, expande recurrencias y normaliza cada elemento."""
     sanitized: list[ExtractedItem] = []
@@ -389,7 +390,7 @@ def _sanitize_items(
         relative_deadline = _extract_relative_deadline(context, reference_time)
         spoken_date, _ = _extract_relative_date(context, ref_date)
         candidate_items = [raw_item]
-        if not already_expanded and re.search(RECURRING_PATTERN, context.lower()):
+        if expand_recurring and not already_expanded and re.search(RECURRING_PATTERN, context.lower()):
             base_item = {**raw_item, "type": raw_type, "title": title, "description": description}
             if relative_deadline:
                 base_item["date"], base_item["time"] = relative_deadline
@@ -493,7 +494,7 @@ def _sanitize_items(
 
 
 def _analyze_with_groq(
-    text: str, ref_date: datetime.date, *, now_dt: datetime.datetime
+    text: str, ref_date: datetime.date, *, now_dt: datetime.datetime, expand_recurring: bool = True
 ) -> list[ExtractedItem] | None:
     """Intenta analizar la transcripción usando un modelo LLM en Groq."""
     client = _get_groq_client()
@@ -568,7 +569,7 @@ Incluye todos los campos en cada elemento.
             parsed = json.loads(raw_content)
             items_raw = parsed.get("items", [])
             if isinstance(items_raw, list):
-                return _sanitize_items(items_raw, ref_date, raw_text=text, now_dt=now_dt)
+                return _sanitize_items(items_raw, ref_date, raw_text=text, now_dt=now_dt, expand_recurring=expand_recurring)
         except Exception as exc:
             logger.warning("Fallo al consultar Groq (%s): %s", model_name, exc)
 
@@ -755,7 +756,7 @@ def _clean_title(text: str) -> str:
 
 
 def _split_clauses(text: str) -> list[str]:
-    split_pattern = r"(?<=[.!?])\s+|;\s*|\s+(?:y además|y también|por otro lado|asimismo|y tengo que|y debo|y hay que)\s+"
+    split_pattern = r"(?<=[.!?])\s+|;\s*|\s+(?:y además|y también|por otro lado|asimismo)\s+|\s+y\s+(?=(?:tengo que|debo|hay que)\b)"
     raw_clauses = re.split(split_pattern, text.strip())
 
     clauses: list[str] = []
@@ -773,7 +774,7 @@ def _split_clauses(text: str) -> list[str]:
 
 
 def _analyze_with_rules(
-    text: str, ref_date: datetime.date, *, now_dt: datetime.datetime
+    text: str, ref_date: datetime.date, *, now_dt: datetime.datetime, expand_recurring: bool = True
 ) -> list[ExtractedItem]:
     """Motor de análisis determinista basado en reglas en español."""
     reference_time = datetime.datetime.combine(ref_date, now_dt.time())
@@ -868,7 +869,7 @@ def _analyze_with_rules(
         }
 
         # Expande directamente si la cláusula indica recurrencia periódica.
-        if re.search(
+        if expand_recurring and re.search(
             r"\bcada\s+(?:\d{1,2}|un|uno|una|dos|tres|cuatro|cinco|seis|siete|ocho|nueve|diez|once|doce|veinticuatro)\s+(?:horas?|días?|dias?)\b",
             clause_lower,
         ):
@@ -876,7 +877,7 @@ def _analyze_with_rules(
         else:
             extracted.append(base_dict)
 
-    return _sanitize_items(extracted, ref_date, raw_text=text, now_dt=now_dt)
+    return _sanitize_items(extracted, ref_date, raw_text=text, now_dt=now_dt, expand_recurring=expand_recurring)
 
 def analyze_transcription(
     text: str, reference_date: str | None = None, *, now_dt: datetime.datetime | None = None
@@ -907,3 +908,144 @@ def analyze_transcription(
     rule_items = _analyze_with_rules(text, ref_date, now_dt=current_dt)
     logger.info("Análisis completado con reglas: %d elementos extraídos", len(rule_items))
     return {"items": [item.model_dump() for item in rule_items]}
+
+
+_SERIES_NUMBER = rf"\d{{1,7}}|{RECURRING_NUM_TOKENS}"
+_SERIES_UNIT = r"(?:segundos?|minutos?|horas?|d[ií]as?|semanas?|mes(?:es)?|años?)"
+_SERIES_INTERVAL = re.compile(
+    rf"\bcada\s+(?:({_SERIES_NUMBER})\s+)?({_SERIES_UNIT})\b"
+)
+_SERIES_DURATION = re.compile(
+    rf"\b(?:por|durante)\s+({_SERIES_NUMBER})\s+({_SERIES_UNIT})\b"
+)
+_SERIES_COUNT = re.compile(
+    rf"\b(?:por|durante|en total(?: de)?)\s+({_SERIES_NUMBER})"
+    r"\s+(?:veces|tomas?|dosis|repeticiones|ocurrencias?)\b"
+)
+_SERIES_HINT = re.compile(
+    r"\b(?:todos los d[ií]as|a diario|diariamente|semanalmente|"
+    r"repetir|repite|repetirlo|recurrente)\b"
+)
+
+
+def _series_minutes(match: re.Match[str] | None) -> int | None:
+    if not match:
+        return None
+    number, unit = match.groups()
+    amount = _parse_number_token(number) if number else 1
+    multiplier = {"min": 1, "hor": 60, "día": 1440, "dia": 1440, "sem": 10080}
+    minutes = (amount or 0) * multiplier.get(unit[:3], 0)
+    return minutes or None
+
+
+def _propose_series(clause: str, ref_date: datetime.date, now_dt: datetime.datetime) -> SeriesProposal | None:
+    lower = clause.lower()
+    interval = _SERIES_INTERVAL.search(lower)
+    duration = _SERIES_DURATION.search(lower)
+    count = _SERIES_COUNT.search(lower)
+    hint = _SERIES_HINT.search(lower)
+    reminder = re.search(r"\b(?:recu[ée]rdame|recordatorio|recordar|tomar|medicina|medicamento|pastilla)\b", lower)
+
+    if not (interval or count or hint or (duration and reminder)):
+        return None
+
+    # Si se menciona un fin, usa su parte solo para el conteo o la duración.
+    schedule = _SERIES_COUNT.sub("", _SERIES_DURATION.sub("", lower))
+    schedule = _SERIES_INTERVAL.sub("", schedule)
+    # Una fecha después de «hasta» marca el fin, no el inicio.
+    schedule = re.split(r"\bhasta\b", schedule, maxsplit=1)[0]
+    date, _ = _extract_relative_date(schedule, ref_date)
+    # «Desde el lunes» y «a partir del lunes» también identifican el inicio.
+    if date is None:
+        schedule = re.sub(
+            rf"\b(?:desde|a partir del?)\s+(?:el\s+)?({'|'.join(DAYS_OF_WEEK)})\b",
+            r"el \1",
+            schedule,
+        )
+        date, _ = _extract_relative_date(schedule, ref_date)
+
+    spoken_hour = re.search(rf"\ba las\s+({RECURRING_NUM_TOKENS})\b", schedule)
+    if spoken_hour and not spoken_hour.group(1).isdigit():
+        hour = _parse_number_token(spoken_hour.group(1))
+        schedule = schedule[:spoken_hour.start(1)] + str(hour) + schedule[spoken_hour.end(1):]
+    time = _extract_time(schedule)
+    if re.search(r"\b(?:desde ahora|a partir de ahora)\b", schedule):
+        date, time = now_dt.date().isoformat(), now_dt.strftime("%H:%M")
+    deadline = _extract_relative_deadline(schedule, now_dt)
+    if deadline:
+        date, time = deadline
+
+    interval_minutes = _series_minutes(interval)
+    if interval is None and hint:
+        if hint.group(0) in ("todos los días", "todos los dias", "a diario", "diariamente"):
+            interval_minutes = 1440
+        elif hint.group(0) == "semanalmente":
+            interval_minutes = 10080
+
+    end_count = _parse_number_token(count.group(1)) if count else None
+    end_duration = _series_minutes(duration) if not count else None
+    if end_count is not None and end_count <= 0:
+        end_count = None
+
+    title_end = min(
+        [match.start() for match in (interval, count, duration) if match]
+        + [len(clause)]
+    )
+    title_text = re.split(r"\b(?:desde|a partir de)\b", clause[:title_end], maxsplit=1, flags=re.I)[0]
+    title = _clean_title(title_text).rstrip(" ,")
+    title = re.sub(r"^(?:recu[ée]rdame|recordatorio:?|repetir)\s+", "", title, flags=re.IGNORECASE)
+    if not title or title == "Elemento":
+        title = _clean_title(clause)
+    event = re.search(r"\b(?:evento|reuni[oó]n|clase|cita|entrenamiento)\b", lower)
+    if re.match(r"^tarea\b", lower):
+        item_type = "task"
+    elif reminder:
+        item_type = "reminder"
+    else:
+        item_type = "event" if event else "task"
+    return SeriesProposal(
+        activity=ExtractedItem(
+            type=item_type,
+            title=title[:100],
+            description=clause,
+            priority=_extract_priority(clause) if item_type == "task" else None,
+            date=date,
+            time=time,
+        ),
+        interval_minutes=interval_minutes,
+        duration_minutes=end_duration,
+        occurrences=end_count,
+    )
+
+
+def analyze_grouped_transcription(
+    text: str, reference_date: str | None = None, *, now_dt: datetime.datetime | None = None
+) -> dict[str, Any]:
+    """Separa las propuestas periódicas antes de analizar las actividades individuales."""
+    current = now_dt or datetime.datetime.now(MEXICO_TZ)
+    if current.tzinfo is not None:
+        current = current.astimezone(MEXICO_TZ).replace(tzinfo=None)
+    ref_date = parse_reference_date(reference_date, today=current.date())
+    reference = datetime.datetime.combine(ref_date, current.time())
+    individual_clauses: list[str] = []
+    series: list[SeriesProposal] = []
+    for clause in _split_clauses(text):
+        # Captura «… y luego debo …» sin partir conjunciones dentro del título.
+        pieces = re.split(
+            r"\s+y\s+(?:luego\s+)?(?=(?:debo|tengo que|hay que|tarea:|recu[ée]rdame)\b)",
+            clause,
+            flags=re.IGNORECASE,
+        )
+        for piece in pieces:
+            proposal = _propose_series(piece, ref_date, reference)
+            if proposal is None:
+                individual_clauses.append(piece)
+            else:
+                series.append(proposal)
+    individual_text = ". ".join(individual_clauses).strip()
+    items = []
+    if individual_text:
+        items = _analyze_with_groq(individual_text, ref_date, now_dt=current, expand_recurring=False)
+        if not items:
+            items = _analyze_with_rules(individual_text, ref_date, now_dt=current, expand_recurring=False)
+    return {"items": items, "series": series}

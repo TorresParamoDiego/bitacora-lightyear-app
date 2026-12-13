@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import 'lightyear_orbit.dart';
 import '../models/extracted_item.dart';
+import '../models/activity_series.dart';
 import '../models/transcription_result.dart';
 import '../services/transcription_api_service.dart';
 import '../services/analysis_api_service.dart';
@@ -204,8 +205,10 @@ class _TranscriptionPanelState extends State<TranscriptionPanel> {
 
     final analysisService = AnalysisApiService();
     try {
-      final items = await analysisService.analyzeTranscription(transcript);
-      if (mounted) _openReview(items, transcript: transcript);
+      final result = await analysisService.analyzeTranscription(transcript);
+      if (mounted) {
+        _openReview(result.items, series: result.series, transcript: transcript);
+      }
     } catch (e) {
       if (mounted) setState(() => _analysisError = 'No pudimos buscar actividades. Puedes volver a intentarlo o guardar la nota de voz.');
     } finally {
@@ -214,12 +217,17 @@ class _TranscriptionPanelState extends State<TranscriptionPanel> {
     }
   }
 
-  void _openReview(List<ExtractedItem> items, {String? transcript}) {
+  void _openReview(
+    List<ExtractedItem> items, {
+    List<ActivitySeries> series = const [],
+    String? transcript,
+  }) {
     final noteText = transcript ?? _textController.text.trim();
     Navigator.of(context).push(
       MaterialPageRoute<void>(
         builder: (_) => AnalysisReviewScreen(
           initialItems: items,
+          initialSeries: series,
           rawTranscription: noteText,
           audioPath: widget.audioPath,
         ),

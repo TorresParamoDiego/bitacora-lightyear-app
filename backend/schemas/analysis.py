@@ -4,6 +4,11 @@ from typing import Any, Literal
 from pydantic import BaseModel, Field
 
 
+MAX_SERIES_OCCURRENCES = 16
+MAX_SELECTED_SERIES = 8
+MAX_SERIES_MINUTES = 5_256_000
+
+
 ItemType = Literal["task", "reminder", "event"]
 ItemPriority = Literal["high", "medium", "low"] | None
 ItemStatus = Literal["pending", "completed", "cancelled"]
@@ -44,6 +49,21 @@ class ExtractedItem(BaseModel):
     )
 
 
+class SeriesProposal(BaseModel):
+    activity: ExtractedItem
+    interval_minutes: int | None = None
+    duration_minutes: int | None = None
+    occurrences: int | None = None
+
+
+class ConfirmedSeries(BaseModel):
+    activity: ExtractedItem
+    interval_minutes: int = Field(ge=1, le=MAX_SERIES_MINUTES)
+    duration_minutes: int | None = Field(default=None, ge=1, le=MAX_SERIES_MINUTES)
+    occurrences: int | None = Field(default=None, ge=1, le=1_000_000)
+    continuation_reminder: bool = False
+
+
 class AnalysisRequest(BaseModel):
     """Solicitud para analizar una transcripción."""
     text: str = Field(
@@ -51,6 +71,7 @@ class AnalysisRequest(BaseModel):
         min_length=1,
         description="Texto de la transcripción a analizar."
     )
+    group_series: bool = False
     reference_date: str | None = Field(
         default=None,
         description='Fecha de referencia en formato "YYYY-MM-DD". Si se omite, se usa la fecha actual.'
@@ -58,11 +79,12 @@ class AnalysisRequest(BaseModel):
 
 
 class AnalysisResponse(BaseModel):
-    """Estructura JSON estandarizada con un objeto raíz que contiene la propiedad 'items'."""
+    """Incluye actividades individuales y propuestas de series."""
     items: list[ExtractedItem] = Field(
         default_factory=list,
         description="Lista de elementos extraídos de la transcripción."
     )
+    series: list[SeriesProposal] = Field(default_factory=list)
 
 
 class SaveItemsRequest(BaseModel):
@@ -71,6 +93,7 @@ class SaveItemsRequest(BaseModel):
         ...,
         description="Lista de elementos confirmados para guardar."
     )
+    series: list[ConfirmedSeries] = Field(default_factory=list, max_length=MAX_SELECTED_SERIES)
     user_id: str | None = Field(
         default=None,
         description="ID del usuario asociado en la base de datos (Supabase)."
