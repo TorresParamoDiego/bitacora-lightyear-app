@@ -92,6 +92,7 @@ class AnalysisApiService {
     List<ExtractedItem> items, {
     List<ActivitySeries> series = const [],
     String? audioPath,
+    String? writtenNote,
     String? userId,
     String? recordingId,
     String? transcript, // Agrega este parámetro
@@ -100,15 +101,17 @@ class AnalysisApiService {
   }) async {
     final path = audioPath;
     final hasAudio = path != null && path.isNotEmpty;
-    if (items.isEmpty && series.isEmpty && !hasAudio) {
+    final text = writtenNote?.trim();
+    final hasText = text != null && text.isNotEmpty;
+    if (items.isEmpty && series.isEmpty && !hasAudio && !hasText) {
       return (count: 0, items: <ActivityItem>[]);
     }
-    final uri = Uri.parse(
-      '$_cleanBaseUrl/api/items${hasAudio ? '/with-audio' : ''}',
-    );
+    final suffix = hasAudio ? '/with-audio' : hasText ? '/with-text' : '';
+    final uri = Uri.parse('$_cleanBaseUrl/api/items$suffix');
 
     final payload = jsonEncode({
       'items': items.map((i) => i.toJson()).toList(),
+      if (hasText && !hasAudio) 'text': text,
       if (series.isNotEmpty) 'series': series.map((s) => s.toJson()).toList(),
       if (userId != null) 'user_id': userId,
       if (recordingId != null) 'recording_id': recordingId,

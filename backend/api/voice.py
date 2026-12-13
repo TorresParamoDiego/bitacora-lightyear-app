@@ -45,7 +45,7 @@ def get_user_recordings(
     try:
         res = (
             supabase.table("recordings")
-            .select("id, original_filename, transcript, created_at, duration_seconds")
+            .select("id, original_filename, transcript, created_at, duration_seconds, source_kind")
             .eq("user_id", user_id)
             .order("created_at", desc=True)
             .execute()
@@ -115,6 +115,8 @@ def delete_recording(
 
     if not isinstance(prepared, dict):
         raise HTTPException(status_code=503, detail="No se pudo confirmar el borrado.")
+    if prepared["status"] == "deleted":
+        return {"completed": True, "deleted_item_ids": prepared["deleted_item_ids"]}
     if prepared["status"] == "missing":
         raise HTTPException(status_code=404, detail="No se encontró la grabación.")
     if prepared["status"] == "changed":

@@ -27,7 +27,7 @@ class TranscriptionDetailScreen extends StatefulWidget {
 
 class _TranscriptionDetailScreenState extends State<TranscriptionDetailScreen> {
   final ActivitiesApiService _apiService = ActivitiesApiService();
-  final AudioPlayer _player = AudioPlayer();
+  late final AudioPlayer _player = AudioPlayer();
   late Future<List<ActivityItem>> _futureActivities;
   late String _transcript = widget.recording.transcript ?? '';
   bool _loadingAudio = false;
@@ -42,7 +42,7 @@ class _TranscriptionDetailScreenState extends State<TranscriptionDetailScreen> {
 
   @override
   void dispose() {
-    unawaited(_player.dispose());
+    if (!widget.recording.isTextNote) unawaited(_player.dispose());
     super.dispose();
   }
 
@@ -95,7 +95,7 @@ class _TranscriptionDetailScreenState extends State<TranscriptionDetailScreen> {
   }
 
   Future<void> _openActivity(ActivityItem item) async {
-    await _player.pause();
+    if (!widget.recording.isTextNote) await _player.pause();
     if (!mounted) return;
     await Navigator.of(context).push<void>(
       MaterialPageRoute(
@@ -143,6 +143,7 @@ class _TranscriptionDetailScreenState extends State<TranscriptionDetailScreen> {
       barrierDismissible: false,
       builder: (_) => _TranscriptEditDialog(
         transcript: _transcript,
+        isTextNote: widget.recording.isTextNote,
         save: (text) => _apiService.updateRecordingTranscript(widget.recording.id, text),
       ),
     );
@@ -150,7 +151,9 @@ class _TranscriptionDetailScreenState extends State<TranscriptionDetailScreen> {
     setState(() => _transcript = updated);
     widget.onTranscriptSaved?.call();
     ScaffoldMessenger.of(context).showSnackBar(
-      const SnackBar(content: Text('Transcripción guardada')),
+      SnackBar(content: Text(widget.recording.isTextNote
+          ? 'Texto guardado'
+          : 'Transcripción guardada')),
     );
   }
 
@@ -236,16 +239,19 @@ class _TranscriptionDetailScreenState extends State<TranscriptionDetailScreen> {
   @override
   Widget build(BuildContext context) {
     final transcript = _transcript.trim();
+    final isText = widget.recording.isTextNote;
     final note = _section(
-      icon: Icons.graphic_eq_rounded,
-      title: 'Grabación',
+      icon: isText ? Icons.notes_rounded : Icons.graphic_eq_rounded,
+      title: isText ? 'Texto de la nota' : 'Grabación',
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          _buildPlaybackControl(),
-          const Divider(height: 32),
-          Text('Transcripción', style: Theme.of(context).textTheme.titleMedium),
-          const SizedBox(height: 8),
+          if (!isText) ...[
+            _buildPlaybackControl(),
+            const Divider(height: 32),
+            Text('Transcripción', style: Theme.of(context).textTheme.titleMedium),
+            const SizedBox(height: 8),
+          ],
           if (transcript.isEmpty)
             const Text('Esta nota se guardó sin texto.')
           else
@@ -254,7 +260,9 @@ class _TranscriptionDetailScreenState extends State<TranscriptionDetailScreen> {
           OutlinedButton.icon(
             onPressed: _editTranscript,
             icon: const Icon(Icons.edit_outlined),
-            label: Text(transcript.isEmpty ? 'Agregar transcripción' : 'Editar transcripción'),
+            label: Text(isText
+                ? 'Editar texto'
+                : transcript.isEmpty ? 'Agregar transcripción' : 'Editar transcripción'),
           ),
         ],
       ),
@@ -265,7 +273,7 @@ class _TranscriptionDetailScreenState extends State<TranscriptionDetailScreen> {
       child: _linkedActivities(),
     );
     return Scaffold(
-      appBar: AppBar(title: const Text('Nota de voz')),
+      appBar: AppBar(title: Text(isText ? 'Nota escrita' : 'Nota de voz')),
       body: SafeArea(
         child: LayoutBuilder(
           builder: (context, constraints) {
@@ -300,9 +308,10 @@ class _TranscriptionDetailScreenState extends State<TranscriptionDetailScreen> {
 }
 
 class _TranscriptEditDialog extends StatefulWidget {
-  const _TranscriptEditDialog({required this.transcript, required this.save});
+  const _TranscriptEditDialog({required this.transcript, required this.save, required this.isTextNote});
 
   final String transcript;
+  final bool isTextNote;
   final Future<String> Function(String) save;
 
   @override
@@ -351,7 +360,7 @@ class _TranscriptEditDialogState extends State<_TranscriptEditDialog> {
       child: AlertDialog(
         scrollable: true,
         constraints: const BoxConstraints(maxWidth: 660),
-        title: const Text('Editar transcripción'),
+        title: Text(widget.isTextNote ? 'Editar texto' : 'Editar transcripción'),
         content: SizedBox(
           width: 570,
           child: Form(
@@ -368,12 +377,16 @@ class _TranscriptEditDialogState extends State<_TranscriptEditDialog> {
                   minLines: 3,
                   maxLines: 8,
                   maxLength: 50000,
-                  decoration: const InputDecoration(
-                    labelText: 'Transcripción',
-                    border: OutlineInputBorder(),
+                  decoration: InputDecoration(
+                    labelText: widget.isTextNote ? 'Texto de la nota' : 'Transcripción',
+                    border: const OutlineInputBorder(),
                   ),
-                  validator: (text) =>
-                      text == null || text.trim().isEmpty ? 'Escribe una transcripción' : null,
+                  validator: (text) {
+                    final value = text?.trim() ?? '';
+                    if (value.isEmpty) return 'Escribe el texto de la nota';
+                    if (value.runes.length > 50000) return 'Acorta el texto a 50,000 caracteres';
+                    return null;
+                  },
                 ),
                 if (_error != null)
                   Semantics(

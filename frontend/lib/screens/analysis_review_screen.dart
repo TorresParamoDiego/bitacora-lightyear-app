@@ -19,6 +19,7 @@ class AnalysisReviewScreen extends StatefulWidget {
     required this.initialItems,
     this.initialSeries = const [],
     this.rawTranscription,
+    this.writtenNote,
     this.audioPath,
     this.apiService,
   });
@@ -26,6 +27,7 @@ class AnalysisReviewScreen extends StatefulWidget {
   final List<ExtractedItem> initialItems;
   final List<ActivitySeries> initialSeries;
   final String? rawTranscription;
+  final String? writtenNote;
   final String? audioPath;
   final AnalysisApiService? apiService;
 
@@ -53,6 +55,7 @@ class _AnalysisReviewScreenState extends State<AnalysisReviewScreen> {
   ColorScheme get _colors => Theme.of(context).colorScheme;
 
   bool _isSaving = false;
+  bool _keepWrittenNote = true;
   String? _storageErrorMessage;
   String _selectedFilter = 'all'; // 'all', 'task', 'reminder', 'event'
 
@@ -190,12 +193,14 @@ class _AnalysisReviewScreenState extends State<AnalysisReviewScreen> {
       );
 
   bool get _hasAudio => widget.audioPath?.isNotEmpty ?? false;
+  bool get _hasWrittenNote => widget.writtenNote?.trim().isNotEmpty == true;
 
   Future<void> _promptSaveConfirmation() async {
     if (_isSaving) return;
     final series = _selectedSeries;
     final total = _totalToSave;
-    if (total == 0 && !_hasAudio) {
+    final note = _keepWrittenNote ? widget.writtenNote : null;
+    if (total == 0 && !_hasAudio && note == null) {
       ScaffoldMessenger.of(context).showSnackBar(
         const SnackBar(content: Text('Agrega una actividad o elige una serie para guardar.')),
       );
@@ -212,8 +217,12 @@ class _AnalysisReviewScreenState extends State<AnalysisReviewScreen> {
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
             Text(total == 0
-                ? 'Se guardará la nota de voz.'
+                ? (_hasAudio ? 'Se guardará la nota de voz.' : 'Se guardará el texto en el Historial.')
                 : total == 1 ? 'Se creará 1 actividad.' : 'Se crearán $total actividades.'),
+            if (total > 0 && note != null) ...[
+              const SizedBox(height: 8),
+              const Text('El texto también se guardará en el Historial.'),
+            ],
             if (series.isNotEmpty) ...[
               const SizedBox(height: 12),
               Text('Individuales · ${_items.length}'),
@@ -243,10 +252,10 @@ class _AnalysisReviewScreenState extends State<AnalysisReviewScreen> {
       ),
     );
 
-    if (confirmed == true && mounted) await _executeSave(series);
+    if (confirmed == true && mounted) await _executeSave(series, note);
   }
 
-  Future<void> _executeSave(List<ActivitySeries> series) async {
+  Future<void> _executeSave(List<ActivitySeries> series, String? note) async {
     if (_isSaving) return;
     setState(() {
       _isSaving = true;
@@ -258,6 +267,7 @@ class _AnalysisReviewScreenState extends State<AnalysisReviewScreen> {
         _items,
         series: series,
         audioPath: widget.audioPath,
+        writtenNote: note,
         transcript: widget.rawTranscription,
         simulateError: false,
         customOffsetsByIndex: _customOffsetsByIndex,
@@ -288,18 +298,22 @@ class _AnalysisReviewScreenState extends State<AnalysisReviewScreen> {
           icon: const LightyearEmblem(icon: Icons.check_rounded),
           title: Text(
             savedCount == 0
-                ? 'Nota de voz guardada'
+                ? (_hasAudio ? 'Nota de voz guardada' : 'Nota escrita guardada')
                 : savedCount == 1
                     ? 'Actividad guardada'
                     : 'Actividades guardadas',
             textAlign: TextAlign.center,
           ),
           content: savedCount == 0
-              ? const Text(
-                  'Ya puedes escucharla en tu historial.',
+              ? Text(
+                  _hasAudio
+                      ? 'Ya puedes escucharla en tu historial.'
+                      : 'Puedes abrirla y editarla desde el Historial.',
                   textAlign: TextAlign.center,
                 )
-              : null,
+              : note != null
+                  ? const Text('Tu nota escrita también está en el Historial.', textAlign: TextAlign.center)
+                  : null,
           actions: [
             FilledButton(
               onPressed: () {
@@ -321,7 +335,7 @@ class _AnalysisReviewScreenState extends State<AnalysisReviewScreen> {
     } catch (e) {
       if (!mounted) return;
 
-      final errorMsg = _hasAudio
+      final errorMsg = _hasAudio || note != null
           ? 'No pudimos confirmar el guardado. Revisa el historial antes de volver a intentarlo.'
           : 'No pudimos confirmar el guardado. Revisa tus actividades antes de volver a intentarlo.';
       setState(() {
@@ -513,6 +527,14 @@ class _AnalysisReviewScreenState extends State<AnalysisReviewScreen> {
                                   () => _storageErrorMessage = null,
                                 ),
                                 dismissLabel: 'Cerrar error',
+                              ),
+                            if (_hasWrittenNote)
+                              SwitchListTile(
+                                title: const Text('Guardar texto en el Historial'),
+                                value: _keepWrittenNote,
+                                onChanged: _isSaving ? null : (value) {
+                                  setState(() => _keepWrittenNote = value);
+                                },
                               ),
                             if (_series.isNotEmpty) _buildSeriesSection(),
                             if (_items.isNotEmpty) _buildSummaryAndFilters(),
@@ -941,10 +963,12 @@ class _AnalysisReviewScreenState extends State<AnalysisReviewScreen> {
               textAlign: TextAlign.center,
               style: Theme.of(context).textTheme.titleMedium,
             ),
-            if (_items.isEmpty && _hasAudio) ...[
+            if (_items.isEmpty && (_hasAudio || _hasWrittenNote)) ...[
               const SizedBox(height: 8),
-              const Text(
-                'Puedes guardar la nota de voz o agregar una actividad.',
+              Text(
+                _hasAudio
+                    ? 'Puedes guardar la nota de voz o agregar una actividad.'
+                    : 'Puedes guardar solo el texto o agregar una actividad.',
                 textAlign: TextAlign.center,
               ),
             ],
@@ -1015,7 +1039,9 @@ class _AnalysisReviewScreenState extends State<AnalysisReviewScreen> {
                   ? 'Guardando…'
                   : _totalToSave == 0 && _hasAudio
                       ? 'Guardar nota de voz'
-                      : 'Confirmar y guardar (${_totalToSave})',
+                      : _totalToSave == 0 && _hasWrittenNote && _keepWrittenNote
+                          ? 'Guardar texto'
+                          : 'Confirmar y guardar (${_totalToSave})',
               textAlign: TextAlign.center,
             ),
           );

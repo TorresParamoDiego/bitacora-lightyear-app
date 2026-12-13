@@ -54,8 +54,10 @@ class _TranscriptionsScreenState extends State<TranscriptionsScreen> {
             title: Text(counts == null ? '¿Eliminar esta nota?' : '¿Eliminar todo?'),
             content: Text(
               counts == null
-                  ? 'Se eliminarán el audio y la transcripción. Tus actividades y sus avisos seguirán disponibles.'
-                  : 'Se eliminarán el audio, la transcripción y los siguientes elementos vinculados:\n\n'
+                  ? (recording.isTextNote
+                      ? 'Se eliminará el texto de la nota. Tus actividades y sus avisos seguirán disponibles.'
+                      : 'Se eliminarán el audio y la transcripción. Tus actividades y sus avisos seguirán disponibles.')
+                  : '${recording.isTextNote ? 'Se eliminará el texto de la nota' : 'Se eliminarán el audio y la transcripción'} y los siguientes elementos vinculados:\n\n'
                     '• Actividades: ${counts.activities}\n'
                     '• Avisos guardados: ${counts.notices}\n\n'
                     'El conteo incluye avisos ya enviados. El borrado es permanente.',
@@ -121,10 +123,10 @@ class _TranscriptionsScreenState extends State<TranscriptionsScreen> {
         recording,
         deleteAll: action == _RecordingAction.deleteAll,
       ),
-      itemBuilder: (_) => const [
+      itemBuilder: (_) => [
         PopupMenuItem(
           value: _RecordingAction.deleteNote,
-          child: Text('Eliminar nota y audio'),
+          child: Text(recording.isTextNote ? 'Eliminar nota' : 'Eliminar nota y audio'),
         ),
         PopupMenuItem(
           value: _RecordingAction.deleteAll,
@@ -148,7 +150,7 @@ class _TranscriptionsScreenState extends State<TranscriptionsScreen> {
   Widget build(BuildContext context) {
     return Scaffold(
       appBar: AppBar(
-        title: const Text('Historial de Notas de Voz'),
+        title: const Text('Historial de notas'),
         actions: [
           IconButton(
             icon: const Icon(Icons.refresh),
@@ -191,13 +193,13 @@ class _TranscriptionsScreenState extends State<TranscriptionsScreen> {
                           const LightyearEmblem(icon: Icons.graphic_eq_rounded),
                           const SizedBox(height: 12),
                           Text(
-                            'Aún no hay notas de voz',
+                            'Aún no hay notas',
                             style: theme.textTheme.titleLarge,
                             textAlign: TextAlign.center,
                           ),
                           const SizedBox(height: 8),
                           const Text(
-                            'Las grabaciones que guardes aparecerán aquí para que puedas escucharlas.',
+                            'Tus notas de voz y escritas aparecerán aquí.',
                             textAlign: TextAlign.center,
                           ),
                           if (widget.onRecord != null) ...[
@@ -247,7 +249,7 @@ class _TranscriptionsScreenState extends State<TranscriptionsScreen> {
                       child: ListTile(
                         leading: CircleAvatar(
                           backgroundColor: colors.primaryContainer,
-                          child: Icon(Icons.mic, color: colors.onPrimaryContainer),
+                          child: Icon(rec.isTextNote ? Icons.notes_rounded : Icons.mic, color: colors.onPrimaryContainer),
                         ),
                         title: Text(
                           rec.transcript?.isNotEmpty == true
@@ -261,7 +263,7 @@ class _TranscriptionsScreenState extends State<TranscriptionsScreen> {
                           ),
                         ),
                         subtitle: Text(
-                          _formatDate(rec.createdAt),
+                          '${rec.isTextNote ? 'Nota escrita' : 'Nota de voz'} · ${_formatDate(rec.createdAt)}',
                           style: const TextStyle(fontSize: 12),
                         ),
                         trailing: _recordingMenu(rec),

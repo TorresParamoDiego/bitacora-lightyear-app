@@ -116,6 +116,10 @@ class SaveItemsRequest(BaseModel):
     )
 
 
+class SaveTextNoteRequest(SaveItemsRequest):
+    text: str = Field(min_length=1, max_length=50_000)
+
+
 class SaveItemsResponse(BaseModel):
     """Respuesta tras guardar elementos confirmados."""
     saved_count: int = Field(

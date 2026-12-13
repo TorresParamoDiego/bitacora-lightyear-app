@@ -2,6 +2,7 @@
 """Router para el análisis automático de transcripciones y persistencia de elementos."""
 
 import logging
+from uuid import uuid4
 from fastapi import APIRouter, Depends, File, Form, HTTPException, UploadFile, status
 from fastapi.concurrency import run_in_threadpool
 from pydantic import ValidationError
@@ -13,11 +14,13 @@ from schemas.analysis import (
     ExtractedItem,
     SaveItemsRequest,
     SaveItemsResponse,
+    SaveTextNoteRequest,
 )
 from services.analysis_service import analyze_transcription, analyze_grouped_transcription
 from services.recurring_series import expand_confirmed_series
 from services.audio_service import delete_audio, save_audio
 from services.item_storage_service import save_items
+from services.supabase_client import supabase
 
 logger = logging.getLogger("uvicorn.error")
 
@@ -98,6 +101,56 @@ async def create_items(
             status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
             detail="No se pudieron guardar los elementos confirmados.",
         ) from exc
+
+
+@router.post(
+    "/items/with-text",
+    response_model=SaveItemsResponse,
+    status_code=status.HTTP_201_CREATED,
+)
+def create_items_with_text(
+    request: SaveTextNoteRequest,
+    user_id: str = Depends(get_current_user_id),
+) -> SaveItemsResponse:
+    text = request.text.strip()
+    if not text:
+        raise HTTPException(status_code=422, detail="Escribe un texto para guardar.")
+    # Valida la selección antes de crear la nota.
+    items, offsets = _confirmed_items(request)
+    note_id = str(uuid4())
+    try:
+        supabase.table("recordings").insert({
+            "id": note_id,
+            "user_id": user_id,
+            "source_kind": "text",
+            "transcript": text,
+            "storage_path": None,
+            "analysis_status": "completed" if items else "pending",
+        }).execute()
+        count, saved = save_items(
+            items,
+            user_id,
+            note_id,
+            simulate_error=request.simulate_error,
+            custom_offsets_by_index=offsets,
+        )
+    except Exception as exc:
+        try:
+            # El UUID es de esta petición. También cubre una inserción con respuesta perdida.
+            supabase.table("recordings").delete().eq("id", note_id).eq("user_id", user_id).execute()
+        except Exception:
+            logger.exception("No se pudo limpiar la nota escrita después de un fallo")
+        logger.exception("No se pudo guardar la nota escrita")
+        raise HTTPException(
+            status_code=503,
+            detail="No se pudo confirmar el guardado de la nota escrita.",
+        ) from exc
+
+    return SaveItemsResponse(
+        saved_count=count,
+        items=saved,
+        message=f"Nota escrita guardada con {count} actividades." if count else "Nota escrita guardada.",
+    )
 
 
 @router.post(

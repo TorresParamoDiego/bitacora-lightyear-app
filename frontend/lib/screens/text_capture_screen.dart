@@ -24,9 +24,22 @@ class _TextCaptureScreenState extends State<TextCaptureScreen> {
     super.dispose();
   }
 
+  bool _canSubmit(String text) => text.isNotEmpty && text.runes.length <= 50000;
+
+  void _reviewTextOnly() {
+    final text = _text.text.trim();
+    if (_analyzing || !_canSubmit(text)) return;
+    FocusScope.of(context).unfocus();
+    Navigator.of(context).push<void>(
+      MaterialPageRoute(
+        builder: (_) => AnalysisReviewScreen(initialItems: const [], writtenNote: text),
+      ),
+    );
+  }
+
   Future<void> _analyze() async {
     final text = _text.text.trim();
-    if (_analyzing || text.isEmpty) return;
+    if (_analyzing || !_canSubmit(text)) return;
     FocusScope.of(context).unfocus();
     setState(() {
       _analyzing = true;
@@ -41,6 +54,7 @@ class _TextCaptureScreenState extends State<TextCaptureScreen> {
           builder: (_) => AnalysisReviewScreen(
             initialItems: result.items,
             initialSeries: result.series,
+            writtenNote: text,
           ),
         ),
       );
@@ -109,18 +123,36 @@ class _TextCaptureScreenState extends State<TextCaptureScreen> {
                       const SizedBox(height: 16),
                       ValueListenableBuilder<TextEditingValue>(
                         valueListenable: _text,
-                        builder: (context, value, _) => FilledButton.icon(
-                          onPressed: _analyzing || value.text.trim().isEmpty
-                              ? null
-                              : _analyze,
-                          icon: _analyzing
-                              ? const SizedBox.square(
-                                  dimension: 16,
-                                  child: CircularProgressIndicator(strokeWidth: 2),
-                                )
-                              : const Icon(Icons.auto_awesome_outlined),
-                          label: Text(_analyzing ? 'Analizando…' : 'Analizar texto'),
-                        ),
+                        builder: (context, value, _) {
+                          final text = value.text.trim();
+                          final enabled = !_analyzing && _canSubmit(text);
+                          return Column(
+                            crossAxisAlignment: CrossAxisAlignment.stretch,
+                            children: [
+                              if (text.runes.length > 50000)
+                                Text(
+                                  'Acorta el texto a 50,000 caracteres para continuar.',
+                                  style: TextStyle(color: theme.colorScheme.error),
+                                ),
+                              FilledButton.icon(
+                                onPressed: enabled ? _analyze : null,
+                                icon: _analyzing
+                                    ? const SizedBox.square(
+                                        dimension: 16,
+                                        child: CircularProgressIndicator(strokeWidth: 2),
+                                      )
+                                    : const Icon(Icons.auto_awesome_outlined),
+                                label: Text(_analyzing ? 'Analizando…' : 'Analizar texto'),
+                              ),
+                              const SizedBox(height: 8),
+                              OutlinedButton.icon(
+                                onPressed: enabled ? _reviewTextOnly : null,
+                                icon: const Icon(Icons.bookmark_border_rounded),
+                                label: const Text('Guardar solo texto'),
+                              ),
+                            ],
+                          );
+                        },
                       ),
                     ],
                   ),
