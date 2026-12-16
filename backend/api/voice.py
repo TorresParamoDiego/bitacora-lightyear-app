@@ -2,6 +2,9 @@
 """Rutas HTTP relacionadas con notas de voz."""
 
 import logging
+from datetime import datetime
+from typing import Annotated
+from fastapi import Query
 from uuid import UUID
 
 from fastapi.responses import JSONResponse
@@ -36,22 +39,55 @@ async def upload_voice(
         estado="recibido",
     )
 
+def _after_cursor(query, cursor: str):
+    stamp, separator, value = cursor.partition("|")
+    try:
+        if not separator:
+            raise ValueError
+        key = UUID(value)
+        when = datetime.fromisoformat(stamp.replace("Z", "+00:00")).isoformat() if stamp else None
+    except ValueError as exc:
+        raise HTTPException(status_code=422, detail="Cursor de historial inválido.") from exc
+    if when is None:
+        return query.is_("created_at", "null").lt("id", str(key))
+    return query.or_(
+        f'created_at.lt."{when}",and(created_at.eq."{when}",id.lt.{key}),created_at.is.null'
+    )
+
+
 @router.get("/recordings")
 def get_user_recordings(
     include_pending: bool = False,
     user_id: str = Depends(get_current_user_id),
+    limit: Annotated[int | None, Query(ge=1, le=50)] = None,
+    cursor: Annotated[str | None, Query(max_length=100)] = None,
 ):
-    """Devuelve el historial de grabaciones del usuario."""
+    """Los clientes anteriores conservan su respuesta sin paginación."""
+    if cursor is not None and limit is None:
+        raise HTTPException(status_code=422, detail="Falta el tamaño de página.")
     try:
-        res = (
+        query = (
             supabase.table("recordings")
             .select("id, original_filename, transcript, created_at, duration_seconds, source_kind")
             .eq("user_id", user_id)
-            .order("created_at", desc=True)
-            .execute()
+            .order("created_at", desc=True, nullsfirst=False)
+            .order("id", desc=True)
         )
-        if not include_pending:
-            return {"recordings": res.data or []}
+        if cursor is not None:
+            query = _after_cursor(query, cursor)
+        if limit is not None:
+            query = query.limit(limit + 1)
+        rows = query.execute().data or []
+        result = {"recordings": rows}
+        if limit is not None:
+            result["next_cursor"] = None
+            if len(rows) > limit:
+                rows = rows[:limit]
+                last = rows[-1]
+                result["next_cursor"] = f"{last.get('created_at') or ''}|{last['id']}"
+                result["recordings"] = rows
+        if not include_pending or cursor is not None:
+            return result
         pending = (
             supabase.table("recording_deletion_pending")
             .select("recording_id, queued_at")
@@ -60,12 +96,15 @@ def get_user_recordings(
             .execute()
         )
         pending_ids = {entry["recording_id"] for entry in (pending.data or [])}
-        active = [row for row in (res.data or []) if row["id"] not in pending_ids]
+        active = [row for row in rows if row["id"] not in pending_ids]
         retries = [
             {"id": row["recording_id"], "deletion_pending": True}
             for row in (pending.data or [])
         ]
-        return {"recordings": retries + active}
+        result["recordings"] = retries + active
+        return result
+    except HTTPException:
+        raise
     except Exception as exc:
         raise HTTPException(status_code=500, detail="Error al obtener las grabaciones") from exc
 
