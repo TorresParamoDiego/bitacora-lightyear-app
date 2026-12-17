@@ -12,10 +12,12 @@ class TranscriptionPanel extends StatefulWidget {
   const TranscriptionPanel({
     super.key,
     required this.audioPath,
+    this.durationSeconds,
     required this.apiService,
     this.onTranscriptReady,
   });
 
+  final int? durationSeconds;
   final String audioPath;
   final TranscriptionApiService apiService;
   final ValueChanged<String>? onTranscriptReady;
@@ -230,6 +232,7 @@ class _TranscriptionPanelState extends State<TranscriptionPanel> {
           initialSeries: series,
           rawTranscription: noteText,
           audioPath: widget.audioPath,
+          durationSeconds: widget.durationSeconds,
         ),
       ),
     );

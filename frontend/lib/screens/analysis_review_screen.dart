@@ -21,6 +21,7 @@ class AnalysisReviewScreen extends StatefulWidget {
     this.rawTranscription,
     this.writtenNote,
     this.audioPath,
+    this.durationSeconds,
     this.apiService,
   });
 
@@ -28,6 +29,7 @@ class AnalysisReviewScreen extends StatefulWidget {
   final List<ActivitySeries> initialSeries;
   final String? rawTranscription;
   final String? writtenNote;
+  final int? durationSeconds;
   final String? audioPath;
   final AnalysisApiService? apiService;
 
@@ -267,6 +269,7 @@ class _AnalysisReviewScreenState extends State<AnalysisReviewScreen> {
         _items,
         series: series,
         audioPath: widget.audioPath,
+        durationSeconds: widget.durationSeconds,
         writtenNote: note,
         transcript: widget.rawTranscription,
         simulateError: false,

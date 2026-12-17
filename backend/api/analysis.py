@@ -161,6 +161,7 @@ def create_items_with_text(
 async def create_items_with_audio(
     items: str = Form(...),
     audio: UploadFile = File(...),
+    duration_seconds: int | None = Form(None, ge=1, le=180),
     user_id: str = Depends(get_current_user_id),
 ) -> SaveItemsResponse:
     try:
@@ -171,7 +172,9 @@ async def create_items_with_audio(
 
         confirmed_items, offsets = _confirmed_items(request)
         transcript = (request.transcript or "").strip() or None
-        audio_data = await save_audio(audio, user_id, transcript=transcript)
+        audio_data = await save_audio(
+            audio, user_id, transcript=transcript, duration_seconds=duration_seconds
+        )
 
         try:
             count, saved = await run_in_threadpool(

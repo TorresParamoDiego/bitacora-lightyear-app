@@ -1,3 +1,5 @@
+import 'account_cache.dart';
+
 import 'package:flutter/foundation.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
 
@@ -29,32 +31,77 @@ class NotificationScheduleService {
     return (id != null && id.isNotEmpty) ? id : null;
   }
 
-  /// Carga el esquema default por tipo (`task`, `reminder`, `event`) del usuario.
-  Future<TypeNotificationDefaults> loadTypeDefaults() async {
-    try {
-      final userId = await _resolvePublicUserId();
-      if (userId == null) return TypeNotificationDefaults();
+  TypeNotificationDefaults _decode(Map<String, dynamic> row) {
+    return TypeNotificationDefaults(
+      byType: {
+        for (final type in ['task', 'event', 'reminder'])
+          if (row[type] is List) type: List<int>.from(row[type] as List),
+      },
+    );
+  }
 
-      final rows = await _supabase
-          .from('user_notification_type_defaults')
-          .select('item_type, offset_minutes')
-          .eq('user_id', userId);
+  Future<Map<String, dynamic>> _fetchDefaults() async {
+    final user = _supabase.auth.currentUser;
+    if (user == null) throw StateError('Sesión cerrada');
+    final profile = await _supabase
+        .from('users')
+        .select('id,user_notification_type_defaults(item_type,offset_minutes)')
+        .eq('auth_user_id', user.id)
+        .single();
+    final rows = profile['user_notification_type_defaults'] as List;
+    return {
+      'checkedAt': DateTime.now().millisecondsSinceEpoch,
+      for (final row in rows)
+        if (row['offset_minutes'] is List)
+          row['item_type'].toString().toLowerCase(): List<int>.from(
+            row['offset_minutes'],
+          ),
+    };
+  }
 
-      final map = <String, List<int>>{};
-      for (final raw in (rows as List)) {
-        if (raw is! Map<String, dynamic>) continue;
-        final itemType = raw['item_type']?.toString().toLowerCase();
-        final rawOffsets = raw['offset_minutes'];
-        if (itemType == null || rawOffsets is! List) continue;
-        map[itemType] = rawOffsets
-            .map((e) => (e as num).toInt())
-            .where((m) => m >= 0)
-            .toList();
+  Future<TypeNotificationDefaults> loadTypeDefaults({
+    bool forceRefresh = false,
+    bool preview = false,
+    ValueChanged<TypeNotificationDefaults>? onCached,
+  }) async {
+    final cache = AccountCache();
+    final local = await cache.preferences();
+    if (!cache.active) return TypeNotificationDefaults();
+    TypeNotificationDefaults? fallback;
+    if (local != null) {
+      try {
+        fallback = _decode(local);
+        final age =
+            DateTime.now().millisecondsSinceEpoch - (local['checkedAt'] as int);
+        if (!forceRefresh && age >= 0 && age < 60000) {
+          if (kDebugMode) debugPrint('Avisos | caché vigente');
+          return fallback;
+        }
+      } catch (_) {
+        fallback = null;
       }
-      return TypeNotificationDefaults(byType: map);
-    } catch (e) {
-      debugPrint('⚠️ Error cargando defaults de notificación por tipo: $e');
-      return TypeNotificationDefaults();
+    }
+    if (fallback != null) onCached?.call(fallback);
+    try {
+      final request = cache.refreshPreferences(_fetchDefaults);
+      final row = preview
+          ? await request.timeout(const Duration(seconds: 2))
+          : await request;
+      if (kDebugMode) debugPrint('Avisos | preferencias actualizadas');
+      return _decode(row);
+    } catch (_) {
+      if (!cache.active) return TypeNotificationDefaults();
+      final latest = await cache.preferences();
+      if (kDebugMode)
+        debugPrint(
+          'Avisos | ${latest == null ? "valores iniciales" : "última copia local"}',
+        );
+      if (latest != null) {
+        try {
+          return _decode(latest);
+        } catch (_) {}
+      }
+      return fallback ?? TypeNotificationDefaults();
     }
   }
 
@@ -63,8 +110,9 @@ class NotificationScheduleService {
     required String itemType,
     required List<int> offsetMinutes,
   }) async {
+    final cache = AccountCache();
     final userId = await _resolvePublicUserId();
-    if (userId == null) {
+    if (!cache.active || userId == null) {
       throw StateError('No hay sesión activa o perfil de usuario público.');
     }
 
@@ -72,15 +120,13 @@ class NotificationScheduleService {
     final cleaned = offsetMinutes.where((m) => m >= 0).toSet().toList()
       ..sort((a, b) => b.compareTo(a));
 
-    await _supabase.from('user_notification_type_defaults').upsert(
-      {
-        'user_id': userId,
-        'item_type': normalizedType,
-        'offset_minutes': cleaned,
-        'updated_at': DateTime.now().toUtc().toIso8601String(),
-      },
-      onConflict: 'user_id,item_type',
-    );
+    await _supabase.from('user_notification_type_defaults').upsert({
+      'user_id': userId,
+      'item_type': normalizedType,
+      'offset_minutes': cleaned,
+      'updated_at': DateTime.now().toUtc().toIso8601String(),
+    }, onConflict: 'user_id,item_type');
+    await cache.updatePreference(normalizedType, cleaned);
   }
 
   /// Consulta los `offset_minutes` configurados para un ítem específico.
@@ -96,13 +142,14 @@ class NotificationScheduleService {
       final list = rows as List;
       if (list.isEmpty) return null;
 
-      final offsets = list
-          .whereType<Map<String, dynamic>>()
-          .map((r) => (r['offset_minutes'] as num).toInt())
-          .where((m) => m >= 0)
-          .toSet()
-          .toList()
-        ..sort((a, b) => b.compareTo(a));
+      final offsets =
+          list
+              .whereType<Map<String, dynamic>>()
+              .map((r) => (r['offset_minutes'] as num).toInt())
+              .where((m) => m >= 0)
+              .toSet()
+              .toList()
+            ..sort((a, b) => b.compareTo(a));
 
       return offsets;
     } catch (e) {
@@ -135,10 +182,8 @@ class NotificationScheduleService {
       }
 
       return grouped.map(
-        (key, values) => MapEntry(
-          key,
-          values.toList()..sort((a, b) => b.compareTo(a)),
-        ),
+        (key, values) =>
+            MapEntry(key, values.toList()..sort((a, b) => b.compareTo(a))),
       );
     } catch (e) {
       debugPrint('⚠️ Error cargando batch de schedules: $e');

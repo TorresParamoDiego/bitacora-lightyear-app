@@ -1,5 +1,6 @@
 class ActivityItem {
   final String id;
+  final String? recordingId;
   final String type;
   final String title;
   final String? description;
@@ -11,6 +12,7 @@ class ActivityItem {
   final List<int>? notificationOffsets;
   ActivityItem({
     required this.id,
+    this.recordingId,
     required this.type,
     required this.title,
     this.description,
@@ -24,6 +26,7 @@ class ActivityItem {
 
   factory ActivityItem.fromJson(Map<String, dynamic> json) {
     return ActivityItem(
+      recordingId: json['recording_id']?.toString(),
       id: (json['id'] ?? '').toString(),
       type: (json['type'] ?? 'task').toString(),
       title: (json['title'] ?? 'Sin título').toString(),
@@ -55,6 +58,7 @@ class ActivityItem {
   }) {
     return ActivityItem(
       id: id,
+      recordingId: recordingId,
       type: type ?? this.type,
       title: title ?? this.title,
       description: description ?? this.description,

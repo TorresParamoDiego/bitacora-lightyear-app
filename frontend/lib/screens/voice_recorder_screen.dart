@@ -618,13 +618,18 @@ class _VoiceRecorderScreenState extends State<VoiceRecorderScreen> {
     await _player.pause();
     if (!mounted || _recordedFilePath != path) return;
     await Navigator.of(context).push<void>(
-      MaterialPageRoute(builder: (_) => _TranscriptionPage(audioPath: path)),
+      MaterialPageRoute(builder: (_) => _TranscriptionPage(
+        audioPath: path,
+        durationSeconds: _secondsElapsed,
+      )),
     );
   }
 }
 
 class _TranscriptionPage extends StatefulWidget {
-  const _TranscriptionPage({required this.audioPath});
+  const _TranscriptionPage({required this.audioPath, required this.durationSeconds});
+
+  final int durationSeconds;
 
   final String audioPath;
 
@@ -653,6 +658,7 @@ class _TranscriptionPageState extends State<_TranscriptionPage> {
               padding: const EdgeInsets.fromLTRB(16, 20, 16, 24),
               child: TranscriptionPanel(
                 audioPath: widget.audioPath,
+                durationSeconds: widget.durationSeconds,
                 apiService: _apiService,
               ),
             ),

@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
+
 import '../core/theme/app_theme.dart';
 import '../models/notification_preferences.dart';
 import '../services/auth_service.dart';
@@ -25,7 +26,10 @@ class _UserProfileScreenState extends State<UserProfileScreen> {
   }
 
   Future<void> _loadDefaults() async {
-    final loaded = await NotificationScheduleService.instance.loadTypeDefaults();
+    final loaded = await NotificationScheduleService.instance.loadTypeDefaults(
+      forceRefresh: true,
+      preview: true,
+    );
     if (!mounted) return;
     setState(() {
       _defaults = loaded;
@@ -33,7 +37,10 @@ class _UserProfileScreenState extends State<UserProfileScreen> {
     });
   }
 
-  Future<void> _openTypeDefaultEditor(String itemType, String titleLabel) async {
+  Future<void> _openTypeDefaultEditor(
+    String itemType,
+    String titleLabel,
+  ) async {
     final currentOffsets = List<int>.from(_defaults.offsetsForType(itemType));
     final amountController = TextEditingController(text: '30');
     NotificationUnit selectedUnit = NotificationUnit.minutes;
@@ -54,7 +61,9 @@ class _UserProfileScreenState extends State<UserProfileScreen> {
             void addCustom() {
               final raw = int.tryParse(amountController.text.trim());
               if (raw == null || raw < 0) return;
-              addMinutes(NotificationOffset.fromValue(raw, selectedUnit).minutes);
+              addMinutes(
+                NotificationOffset.fromValue(raw, selectedUnit).minutes,
+              );
             }
 
             return AlertDialog(
@@ -90,27 +99,45 @@ class _UserProfileScreenState extends State<UserProfileScreen> {
                       runSpacing: 6,
                       children: [
                         ActionChip(
-                          label: const Text('+ 1 sem', style: TextStyle(fontSize: 11)),
+                          label: const Text(
+                            '+ 1 sem',
+                            style: TextStyle(fontSize: 11),
+                          ),
                           onPressed: () => addMinutes(10080),
                         ),
                         ActionChip(
-                          label: const Text('+ 2 días', style: TextStyle(fontSize: 11)),
+                          label: const Text(
+                            '+ 2 días',
+                            style: TextStyle(fontSize: 11),
+                          ),
                           onPressed: () => addMinutes(2880),
                         ),
                         ActionChip(
-                          label: const Text('+ 1 día', style: TextStyle(fontSize: 11)),
+                          label: const Text(
+                            '+ 1 día',
+                            style: TextStyle(fontSize: 11),
+                          ),
                           onPressed: () => addMinutes(1440),
                         ),
                         ActionChip(
-                          label: const Text('+ 1 hora', style: TextStyle(fontSize: 11)),
+                          label: const Text(
+                            '+ 1 hora',
+                            style: TextStyle(fontSize: 11),
+                          ),
                           onPressed: () => addMinutes(60),
                         ),
                         ActionChip(
-                          label: const Text('+ 30 min', style: TextStyle(fontSize: 11)),
+                          label: const Text(
+                            '+ 30 min',
+                            style: TextStyle(fontSize: 11),
+                          ),
                           onPressed: () => addMinutes(30),
                         ),
                         ActionChip(
-                          label: const Text('+ Al momento', style: TextStyle(fontSize: 11)),
+                          label: const Text(
+                            '+ Al momento',
+                            style: TextStyle(fontSize: 11),
+                          ),
                           onPressed: () => addMinutes(0),
                         ),
                       ],
@@ -213,7 +240,11 @@ class _UserProfileScreenState extends State<UserProfileScreen> {
       } catch (e) {
         if (mounted) {
           ScaffoldMessenger.of(context).showSnackBar(
-            SnackBar(content: Text('No pudimos guardar tus preferencias de avisos. Vuelve a intentarlo.')),
+            SnackBar(
+              content: Text(
+                'No pudimos guardar tus preferencias de avisos. Vuelve a intentarlo.',
+              ),
+            ),
           );
         }
       }
@@ -254,7 +285,11 @@ class _UserProfileScreenState extends State<UserProfileScreen> {
       } catch (e) {
         if (context.mounted) {
           ScaffoldMessenger.of(context).showSnackBar(
-            SnackBar(content: Text('No pudimos cerrar tu sesión. Vuelve a intentarlo.')),
+            SnackBar(
+              content: Text(
+                'No pudimos cerrar tu sesión. Vuelve a intentarlo.',
+              ),
+            ),
           );
         }
       }
@@ -317,24 +352,39 @@ class _UserProfileScreenState extends State<UserProfileScreen> {
                     ),
                   ),
                   const SizedBox(height: 8),
-                  Text('Mi cuenta',
-                      textAlign: TextAlign.center, style: theme.textTheme.titleLarge),
+                  Text(
+                    'Mi cuenta',
+                    textAlign: TextAlign.center,
+                    style: theme.textTheme.titleLarge,
+                  ),
                   if (email != null)
-                    Text(email, textAlign: TextAlign.center, style: theme.textTheme.bodyMedium),
+                    Text(
+                      email,
+                      textAlign: TextAlign.center,
+                      style: theme.textTheme.bodyMedium,
+                    ),
                 ]),
                 const SizedBox(height: 16),
                 _settingsCard([
                   Text('Avisos habituales', style: theme.textTheme.titleLarge),
                   const SizedBox(height: 6),
-                  const Text('Se aplican al crear una actividad. Puedes cambiarlos para cada una.'),
+                  const Text(
+                    'Se aplican al crear una actividad. Puedes cambiarlos para cada una.',
+                  ),
                   if (_loadingDefaults)
                     const Padding(
                       padding: EdgeInsets.symmetric(vertical: 16),
-                      child: LinearProgressIndicator(semanticsLabel: 'Cargando avisos'),
+                      child: LinearProgressIndicator(
+                        semanticsLabel: 'Cargando avisos',
+                      ),
                     )
                   else ...[
                     _buildTypeDefaultTile('task', 'Tareas', Icons.task_alt),
-                    _buildTypeDefaultTile('reminder', 'Recordatorios', Icons.alarm),
+                    _buildTypeDefaultTile(
+                      'reminder',
+                      'Recordatorios',
+                      Icons.alarm,
+                    ),
                     _buildTypeDefaultTile('event', 'Eventos', Icons.event),
                   ],
                 ]),
@@ -342,23 +392,33 @@ class _UserProfileScreenState extends State<UserProfileScreen> {
                 _settingsCard([
                   ValueListenableBuilder<ThemeMode>(
                     valueListenable: appThemeMode,
-                    builder: (context, mode, _) => DropdownButtonFormField<ThemeMode>(
-                      value: mode,
-                      isExpanded: true,
-                      decoration: const InputDecoration(
-                        border: OutlineInputBorder(),
-                        labelText: 'Apariencia',
-                        prefixIcon: Icon(Icons.brightness_6_outlined),
-                      ),
-                      items: const [
-                        DropdownMenuItem(value: ThemeMode.system, child: Text('Según el dispositivo')),
-                        DropdownMenuItem(value: ThemeMode.light, child: Text('Claro')),
-                        DropdownMenuItem(value: ThemeMode.dark, child: Text('Oscuro')),
-                      ],
-                      onChanged: (value) {
-                        if (value != null) setAppTheme(value);
-                      },
-                    ),
+                    builder: (context, mode, _) =>
+                        DropdownButtonFormField<ThemeMode>(
+                          value: mode,
+                          isExpanded: true,
+                          decoration: const InputDecoration(
+                            border: OutlineInputBorder(),
+                            labelText: 'Apariencia',
+                            prefixIcon: Icon(Icons.brightness_6_outlined),
+                          ),
+                          items: const [
+                            DropdownMenuItem(
+                              value: ThemeMode.system,
+                              child: Text('Según el dispositivo'),
+                            ),
+                            DropdownMenuItem(
+                              value: ThemeMode.light,
+                              child: Text('Claro'),
+                            ),
+                            DropdownMenuItem(
+                              value: ThemeMode.dark,
+                              child: Text('Oscuro'),
+                            ),
+                          ],
+                          onChanged: (value) {
+                            if (value != null) setAppTheme(value);
+                          },
+                        ),
                   ),
                 ]),
                 const SizedBox(height: 16),

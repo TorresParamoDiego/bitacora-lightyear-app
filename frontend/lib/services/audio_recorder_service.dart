@@ -51,7 +51,15 @@ class AudioRecorderService {
         _currentPath = p.join(dirPath, 'audio_${DateTime.now().millisecondsSinceEpoch}.aac');
         
         await _audioRecorder.start(
-          const RecordConfig(encoder: AudioEncoder.aacLc),
+          Platform.isAndroid
+              ? const RecordConfig(
+                  encoder: AudioEncoder.aacLc,
+                  bitRate: bool.fromEnvironment('LIGHTYEAR_AUDIO_32K')
+                      ? 32000
+                      : 48000,
+                  numChannels: 1,
+                )
+              : const RecordConfig(encoder: AudioEncoder.aacLc),
           path: _currentPath!,
         );
       }

@@ -1,7 +1,11 @@
+import 'account_cache.dart';
+
 import 'dart:convert';
 import 'dart:async';
+
 import 'package:http/http.dart' as http;
 import 'package:supabase_flutter/supabase_flutter.dart';
+
 import '../core/config/api_config.dart';
 import '../models/activity_item.dart';
 import '../models/extracted_item.dart';
@@ -18,8 +22,8 @@ class AnalysisApiException implements Exception {
 
 class AnalysisApiService {
   AnalysisApiService({String? baseUrl, http.Client? client})
-      : baseUrl = baseUrl ?? ApiConfig.baseUrl,
-        _client = client ?? http.Client();
+    : baseUrl = baseUrl ?? ApiConfig.baseUrl,
+      _client = client ?? http.Client();
 
   final String baseUrl;
   final http.Client _client;
@@ -35,12 +39,11 @@ class AnalysisApiService {
     };
   }
 
-  Future<({List<ExtractedItem> items, List<ActivitySeries> series})> analyzeTranscription(
-    String text, {
-    String? referenceDate,
-  }) async {
+  Future<({List<ExtractedItem> items, List<ActivitySeries> series})>
+  analyzeTranscription(String text, {String? referenceDate}) async {
     final trimmed = text.trim();
-    if (trimmed.isEmpty) return (items: <ExtractedItem>[], series: <ActivitySeries>[]);
+    if (trimmed.isEmpty)
+      return (items: <ExtractedItem>[], series: <ActivitySeries>[]);
 
     final uri = Uri.parse('$_cleanBaseUrl/api/analysis');
     final payload = jsonEncode({
@@ -58,7 +61,8 @@ class AnalysisApiService {
       if (response.statusCode >= 200 && response.statusCode < 300) {
         final decoded = jsonDecode(response.body);
         if (decoded is Map<String, dynamic> &&
-            decoded['items'] is List && decoded['series'] is List) {
+            decoded['items'] is List &&
+            decoded['series'] is List) {
           final items = (decoded['items'] as List)
               .whereType<Map<String, dynamic>>()
               .map(ExtractedItem.fromJson)
@@ -69,7 +73,9 @@ class AnalysisApiService {
               .toList();
           return (items: items, series: series);
         }
-        throw const AnalysisApiException('No pudimos leer la revisión del análisis.');
+        throw const AnalysisApiException(
+          'No pudimos leer la revisión del análisis.',
+        );
       }
 
       final errorBody = _parseError(response.body);
@@ -83,7 +89,7 @@ class AnalysisApiService {
       throw const AnalysisApiException(
         'El análisis tardó demasiado. Inténtalo de nuevo.',
       );
-    }catch (error) {
+    } catch (error) {
       throw AnalysisApiException('Error en análisis: $error');
     }
   }
@@ -92,6 +98,7 @@ class AnalysisApiService {
     List<ExtractedItem> items, {
     List<ActivitySeries> series = const [],
     String? audioPath,
+    int? durationSeconds,
     String? writtenNote,
     String? userId,
     String? recordingId,
@@ -99,6 +106,7 @@ class AnalysisApiService {
     bool simulateError = false,
     Map<int, List<int>> customOffsetsByIndex = const {},
   }) async {
+    final cache = AccountCache();
     final path = audioPath;
     final hasAudio = path != null && path.isNotEmpty;
     final text = writtenNote?.trim();
@@ -106,7 +114,11 @@ class AnalysisApiService {
     if (items.isEmpty && series.isEmpty && !hasAudio && !hasText) {
       return (count: 0, items: <ActivityItem>[]);
     }
-    final suffix = hasAudio ? '/with-audio' : hasText ? '/with-text' : '';
+    final suffix = hasAudio
+        ? '/with-audio'
+        : hasText
+        ? '/with-text'
+        : '';
     final uri = Uri.parse('$_cleanBaseUrl/api/items$suffix');
 
     final payload = jsonEncode({
@@ -115,7 +127,8 @@ class AnalysisApiService {
       if (series.isNotEmpty) 'series': series.map((s) => s.toJson()).toList(),
       if (userId != null) 'user_id': userId,
       if (recordingId != null) 'recording_id': recordingId,
-      if (transcript != null) 'transcript': transcript, // Envía la transcripción
+      if (transcript != null)
+        'transcript': transcript, // Envía la transcripción
       'simulate_error': simulateError,
       if (customOffsetsByIndex.isNotEmpty)
         'custom_offsets_by_index': customOffsetsByIndex.map(
@@ -129,11 +142,17 @@ class AnalysisApiService {
       if (hasAudio) {
         final request = http.MultipartRequest('POST', uri)
           ..fields['items'] = payload
-          ..files.add(await createMultipartFileFromAudio(
-            'audio',
-            path,
-            defaultFileName: 'audio.aac',
-          ));
+          ..files.add(
+            await createMultipartFileFromAudio(
+              'audio',
+              path,
+              defaultFileName: 'audio.aac',
+            ),
+          );
+
+        if (durationSeconds != null && durationSeconds > 0) {
+          request.fields['duration_seconds'] = durationSeconds.toString();
+        }
 
         // Adjuntar token al MultipartRequest
         final token = Supabase.instance.client.auth.currentSession?.accessToken;
@@ -141,9 +160,9 @@ class AnalysisApiService {
           request.headers['Authorization'] = 'Bearer $token';
         }
 
-        final streamed = await _client.send(request).timeout(
-          const Duration(seconds: 60),
-        );
+        final streamed = await _client
+            .send(request)
+            .timeout(const Duration(seconds: 60));
         response = await http.Response.fromStream(streamed);
       } else {
         response = await _client
@@ -154,6 +173,7 @@ class AnalysisApiService {
       if (response.statusCode >= 200 && response.statusCode < 300) {
         final decoded = jsonDecode(response.body);
         if (decoded is Map<String, dynamic> && decoded['items'] is List) {
+          await cache.saved(decoded, newNote: hasText || hasAudio);
           final saved = (decoded['items'] as List)
               .whereType<Map<String, dynamic>>()
               .map(ActivityItem.fromJson)
@@ -176,7 +196,8 @@ class AnalysisApiService {
     try {
       final decoded = jsonDecode(body);
       if (decoded is Map<String, dynamic>) {
-        return (decoded['detail'] ?? decoded['message'] ?? decoded['mensaje'])?.toString();
+        return (decoded['detail'] ?? decoded['message'] ?? decoded['mensaje'])
+            ?.toString();
       }
     } catch (_) {}
     return null;

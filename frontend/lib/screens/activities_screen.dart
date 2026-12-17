@@ -1,12 +1,18 @@
+import '../services/account_cache.dart';
+
 import 'dart:async';
 
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
+
 import '../widgets/lightyear_orbit.dart';
 import 'user_profile_screen.dart';
 import '../models/activity_item.dart';
+import '../models/activity_schedule.dart';
+import '../widgets/activity_calendar.dart';
 import '../models/notification_preferences.dart';
 import '../models/recording_item.dart';
+import 'transcriptions_screen.dart';
 import '../services/activities_api_service.dart';
 import '../services/notification_schedule_service.dart';
 import '../widgets/activity_edit_dialog.dart';
@@ -14,6 +20,8 @@ import 'activity_detail_screen.dart';
 
 class ActivitiesScreen extends StatefulWidget {
   final int refreshVersion;
+  final bool calendarMode;
+  final bool active;
   final String? initialItemId;
   final VoidCallback? onInitialItemHandled;
 
@@ -21,6 +29,8 @@ class ActivitiesScreen extends StatefulWidget {
     super.key,
     this.initialItemId,
     this.refreshVersion = 0,
+    this.calendarMode = false,
+    this.active = true,
     this.onInitialItemHandled,
   });
 
@@ -28,16 +38,68 @@ class ActivitiesScreen extends StatefulWidget {
   State<ActivitiesScreen> createState() => _ActivitiesScreenState();
 }
 
-class _ActivitiesScreenState extends State<ActivitiesScreen> {
+class _ActivitiesScreenState extends State<ActivitiesScreen>
+    with WidgetsBindingObserver {
+  DateTime _day = dayKey(agendaNow());
+  Set<String> _calendarTypes = {'task', 'event', 'reminder'};
+  String _calendarStatus = 'all';
+  Timer? _timer;
+  final _monthAgenda = MonthAgenda();
+  bool _foreground = true;
+
+  void _scheduleTick() {
+    _monthAgenda.invalidate();
+    _filterKey = null;
+    _timer?.cancel();
+    if (!widget.active || !_foreground) return;
+    final now = agendaNow();
+    var next = DateTime(now.year, now.month, now.day + 1);
+    for (final item in _allActivities) {
+      if (item.status == 'completed' || item.status == 'cancelled') continue;
+      final due = item.deadline;
+      if (due != null && due.isAfter(now) && due.isBefore(next)) next = due;
+    }
+    _timer = Timer(next.difference(now), () {
+      if (!mounted) return;
+      setState(() {});
+      _scheduleTick();
+    });
+  }
+
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    _foreground = state == AppLifecycleState.resumed;
+    if (_foreground && widget.active) setState(() {});
+    _scheduleTick();
+  }
+
+  @override
+  void dispose() {
+    _timer?.cancel();
+    WidgetsBinding.instance.removeObserver(this);
+    super.dispose();
+  }
+
   final _api = ActivitiesApiService();
 
   bool _loading = true;
   bool _keepListVisible = false;
-  int _recordingsRequest = 0;
+
+  int _loadVersion = 0;
+  bool _stale = false;
+  final _age = Stopwatch();
+  int _revision = -1;
+  bool get _recent =>
+      _age.isRunning &&
+      _age.elapsed < const Duration(seconds: 30) &&
+      _revision == AccountCache.agendaRevision &&
+      !_stale &&
+      _error == null;
+
   String? _error;
 
   List<ActivityItem> _allActivities = [];
-  List<RecordingItem> _recordings = [];
+  String? _selectedNoteLabel;
   TypeNotificationDefaults _typeDefaults = TypeNotificationDefaults();
   Map<String, List<int>> _customOffsetsByItemId = {};
 
@@ -58,16 +120,22 @@ class _ActivitiesScreenState extends State<ActivitiesScreen> {
   @override
   void initState() {
     super.initState();
+    WidgetsBinding.instance.addObserver(this);
     _loadData();
   }
 
   @override
   void didUpdateWidget(covariant ActivitiesScreen oldWidget) {
     super.didUpdateWidget(oldWidget);
-    if (widget.refreshVersion != oldWidget.refreshVersion) {
-      if (_loading) {
-        unawaited(_loadRecordings());
+    if (widget.active != oldWidget.active) {
+      if (widget.active) {
+        _scheduleTick();
       } else {
+        _timer?.cancel();
+      }
+    }
+    if (widget.refreshVersion != oldWidget.refreshVersion) {
+      if (!_loading && !_recent) {
         unawaited(_loadData(keepListVisible: true));
       }
     }
@@ -135,18 +203,9 @@ class _ActivitiesScreenState extends State<ActivitiesScreen> {
     }
   }
 
-  Future<void> _loadRecordings() async {
-    final request = ++_recordingsRequest;
-    try {
-      final recordings = await _measureLoad('notas para el filtro', _api.getRecordings);
-      if (!mounted || request != _recordingsRequest) return;
-      setState(() => _recordings = recordings);
-    } catch (_) {
-      if (kDebugMode) debugPrint('Actividades | No se pudo actualizar el filtro de notas');
-    }
-  }
-
-  Future<Map<String, List<int>>> _loadLegacyOffsets(List<ActivityItem> activities) {
+  Future<Map<String, List<int>>> _loadLegacyOffsets(
+    List<ActivityItem> activities,
+  ) {
     return NotificationScheduleService.instance.loadCustomOffsetsByItemIds([
       for (final item in activities)
         if (item.notificationOffsets == null) item.id,
@@ -154,40 +213,79 @@ class _ActivitiesScreenState extends State<ActivitiesScreen> {
   }
 
   Future<void> _loadData({bool keepListVisible = false}) async {
+    if (!mounted) return;
+    final version = ++_loadVersion;
+    _age.stop();
+    _revision = AccountCache.agendaRevision;
+    final cache = AccountCache();
+    bool current() => mounted && version == _loadVersion && cache.active;
     setState(() {
       _loading = true;
+      _stale = false;
       _keepListVisible = keepListVisible && _allActivities.isNotEmpty;
       _error = null;
     });
-    unawaited(_loadRecordings());
+    final local = await _measureLoad('caché local', cache.activities);
+    if (!current()) return;
+    if (local != null) {
+      setState(() {
+        _allActivities = local;
+        _keepListVisible = true;
+      });
+      _scheduleTick();
+    } else if (keepListVisible) {
+      setState(() => _keepListVisible = false);
+    }
 
+    unawaited(_loadDefaults(version));
     try {
-      final results = await Future.wait([
-        _measureLoad('lista', () => _api.getActivities(recordingId: _selectedRecordingId))
-            .then((activities) async => (
-                  activities,
-                  await _measureLoad('avisos de actividades anteriores',
-                      () => _loadLegacyOffsets(activities)),
-                )),
-        _measureLoad('avisos habituales',
-            NotificationScheduleService.instance.loadTypeDefaults),
-      ]);
-      if (!mounted) return;
-      final (activities, customMap) =
-          results[0] as (List<ActivityItem>, Map<String, List<int>>);
+      final activities = await _measureLoad(
+        'lista',
+        () => _api.getActivities(),
+      );
+      if (!current()) return;
       setState(() {
+        _age
+          ..reset()
+          ..start();
         _allActivities = activities;
-        _typeDefaults = results[1] as TypeNotificationDefaults;
-        _customOffsetsByItemId = customMap;
         _loading = false;
       });
+      _scheduleTick();
       _openInitialItemIfNeeded();
+      final offsets = await _measureLoad(
+        'avisos de actividades anteriores',
+        () => _loadLegacyOffsets(activities),
+      ).catchError((_) => <String, List<int>>{});
+      if (current()) setState(() => _customOffsetsByItemId = offsets);
     } catch (_) {
-      if (!mounted) return;
+      if (!current()) return;
       setState(() {
-        _error = 'No pudimos cargar tus actividades. Vuelve a intentarlo.';
+        _stale = local != null;
+        if (!_stale)
+          _error = 'No pudimos cargar tus actividades. Vuelve a intentarlo.';
         _loading = false;
       });
+    }
+  }
+
+  Future<void> _loadDefaults(int version) async {
+    try {
+      final defaults = await _measureLoad(
+        'avisos habituales',
+        () => NotificationScheduleService.instance.loadTypeDefaults(
+          preview: true,
+          onCached: (cached) {
+            if (mounted && version == _loadVersion)
+              setState(() => _typeDefaults = cached);
+          },
+        ),
+      );
+      if (mounted && version == _loadVersion)
+        setState(() => _typeDefaults = defaults);
+    } catch (_) {
+      if (kDebugMode)
+        debugPrint('Actividades | Avisos habituales no disponibles');
     }
   }
 
@@ -211,38 +309,40 @@ class _ActivitiesScreenState extends State<ActivitiesScreen> {
     });
   }
 
-  Future<void> _onRecordingChanged(String? recordingId) async {
+  Future<void> _pickNote() async {
+    final note = await Navigator.of(context).push<RecordingItem>(
+      MaterialPageRoute(
+        builder: (_) => const TranscriptionsScreen(picker: true),
+      ),
+    );
+    if (!mounted || note == null) return;
     setState(() {
-      _selectedRecordingId = recordingId;
-      _keepListVisible = false;
-      _loading = true;
-      _error = null;
+      _selectedRecordingId = note.id;
+      _selectedNoteLabel = _recordingLabel(note);
     });
-    try {
-      final activities = await _api.getActivities(recordingId: recordingId);
-      final customMap = await _loadLegacyOffsets(activities);
-      if (!mounted) return;
-      setState(() {
-        _allActivities = activities;
-        _customOffsetsByItemId = customMap;
-        _loading = false;
-      });
-    } catch (e) {
-      if (!mounted) return;
-      setState(() {
-        _error = 'No pudimos cargar tus actividades. Vuelve a intentarlo.';
-        _loading = false;
-      });
-    }
   }
 
+  void _clearNote() {
+    setState(() {
+      _selectedRecordingId = null;
+      _selectedNoteLabel = null;
+    });
+  }
+
+  (String?, String, String, String)? _filterKey;
+  List<ActivityItem> _shown = const [];
+
   List<ActivityItem> get _filteredActivities {
+    final key = (_selectedRecordingId, _selectedType, _selectedStatus, _sortBy);
+    if (_filterKey == key) return _shown;
+    final now = agendaNow();
     final list = _allActivities.where((item) {
+      if (_selectedRecordingId != null &&
+          item.recordingId != _selectedRecordingId)
+        return false;
       if (_selectedType != 'all' && item.type != _selectedType) return false;
-      final status = (item.status ?? 'pending').trim().toLowerCase();
-      if (_selectedStatus == 'overdue') return _isOverdue(item);
-      if (_selectedStatus != 'all' && status != _selectedStatus) return false;
-      return true;
+      return _selectedStatus == 'all' ||
+          item.scheduleStatus(now) == _selectedStatus;
     }).toList();
 
     list.sort((a, b) {
@@ -264,6 +364,8 @@ class _ActivitiesScreenState extends State<ActivitiesScreen> {
       }
     });
 
+    _filterKey = key;
+    _shown = list;
     return list;
   }
 
@@ -278,6 +380,7 @@ class _ActivitiesScreenState extends State<ActivitiesScreen> {
       }
     });
 
+    _scheduleTick();
     try {
       await _api.updateStatus(item, nextStatus);
     } catch (e) {
@@ -288,6 +391,7 @@ class _ActivitiesScreenState extends State<ActivitiesScreen> {
           _allActivities[idx] = item.copyWith(status: currentStatus);
         }
       });
+      _scheduleTick();
       ScaffoldMessenger.of(context).showSnackBar(
         SnackBar(
           content: Text(
@@ -306,7 +410,17 @@ class _ActivitiesScreenState extends State<ActivitiesScreen> {
       builder: (_) => ActivityEditDialog(
         primaryColor: primaryPurple,
         typeDefaults: _typeDefaults,
-        item: ActivityDialogData.empty(defaultType: 'task'),
+        item: widget.calendarMode
+            ? ActivityDialogData(
+                title: '',
+                type: _calendarTypes.length == 1
+                    ? _calendarTypes.single
+                    : 'task',
+                date: _day.toIso8601String().split('T').first,
+                status: 'pending',
+                isNew: true,
+              )
+            : ActivityDialogData.empty(defaultType: 'task'),
       ),
     );
 
@@ -317,6 +431,13 @@ class _ActivitiesScreenState extends State<ActivitiesScreen> {
             ? List<int>.from(result['notification_offsets'] as List)
             : null;
         await _api.createItem(result, customOffsets: customOffsets);
+        if (!mounted) return;
+        if (widget.calendarMode) {
+          final date = DateTime.tryParse(result['date']?.toString() ?? '');
+          if (date != null) _day = dayKey(date);
+          _calendarTypes.add(result['type'] as String);
+          _calendarStatus = 'all';
+        }
         await _loadData();
         if (mounted) {
           ScaffoldMessenger.of(context).showSnackBar(
@@ -352,7 +473,8 @@ class _ActivitiesScreenState extends State<ActivitiesScreen> {
   }
 
   Future<void> _openEditDialog(ActivityItem item) async {
-    final currentOffsets = item.notificationOffsets ?? _customOffsetsByItemId[item.id];
+    final currentOffsets =
+        item.notificationOffsets ?? _customOffsetsByItemId[item.id];
     if (!mounted) return;
 
     final result = await showDialog(
@@ -465,26 +587,31 @@ class _ActivitiesScreenState extends State<ActivitiesScreen> {
     }
   }
 
-  bool _isOverdue(ActivityItem item) {
-    final status = (item.status ?? 'pending').trim().toLowerCase();
-    if (status == 'completed' || status == 'cancelled') return false;
-    final due = TypeNotificationDefaults.resolveDueDateTime(
-      itemDate: item.itemDate,
-      itemTime: item.itemTime,
-    );
-    return due?.isBefore(DateTime.now()) ?? false;
-  }
-
   @override
   Widget build(BuildContext context) {
-    final filtered = _filteredActivities;
+    final filtered = widget.calendarMode
+        ? const <ActivityItem>[]
+        : _filteredActivities;
+    final showMonth =
+        widget.calendarMode &&
+        _error == null &&
+        (!_loading || _keepListVisible);
 
     return Scaffold(
       appBar: AppBar(
-        title: const Text(
-          'Actividades y Agenda',
-          style: TextStyle(fontWeight: FontWeight.bold, fontSize: 18),
+        title: Text(
+          widget.calendarMode ? 'Calendario' : 'Actividades',
+          style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 18),
         ),
+        bottom: _stale
+            ? const PreferredSize(
+                preferredSize: Size.fromHeight(32),
+                child: Padding(
+                  padding: EdgeInsets.only(bottom: 6),
+                  child: Text('Copia local · Actualiza para ver cambios'),
+                ),
+              )
+            : null,
         backgroundColor: _colors.surface,
         elevation: 0.5,
         actions: [
@@ -510,48 +637,70 @@ class _ActivitiesScreenState extends State<ActivitiesScreen> {
         ),
         onPressed: _loading ? null : _openCreateDialog,
       ),
-      body: Center(
-        child: ConstrainedBox(
-          constraints: const BoxConstraints(maxWidth: 960),
-          child: RefreshIndicator(
-            onRefresh: () async {
-              if (!_loading) await _loadData();
-            },
-            child: CustomScrollView(
-              physics: const AlwaysScrollableScrollPhysics(),
-              slivers: [
-                SliverToBoxAdapter(child: _buildFiltersPanel()),
-                if (_loading && _keepListVisible && filtered.isNotEmpty)
-                  const SliverToBoxAdapter(
-                    child: LinearProgressIndicator(semanticsLabel: 'Actualizando actividades'),
-                  ),
-                if ((_loading && !_keepListVisible) || _error != null || filtered.isEmpty)
-                  SliverFillRemaining(
-                    hasScrollBody: false,
-                    child: _loading
-                        ? const Center(child: CircularProgressIndicator())
-                        : _error != null
-                            ? _buildErrorState()
-                            : _buildEmptyState(),
-                  )
-                else
-                  SliverPadding(
-                    padding: const EdgeInsets.fromLTRB(16, 12, 16, 80),
-                    sliver: SliverList(
-                      delegate: SliverChildBuilderDelegate(
-                        (context, index) => IgnorePointer(
-                          ignoring: _loading,
-                          child: _buildActivityCard(filtered[index]),
+      body: showMonth
+          ? ActivityCalendar(
+              items: _allActivities,
+              agenda: _monthAgenda,
+              selected: _day,
+              now: agendaNow(),
+              onSelect: (day) => setState(() => _day = day),
+              types: _calendarTypes,
+              onTypes: (types) => setState(() => _calendarTypes = types),
+              status: _calendarStatus,
+              onStatus: (status) => setState(() => _calendarStatus = status),
+              card: _buildActivityCard,
+              loading: _loading,
+              refresh: () async {
+                if (!_loading) await _loadData(keepListVisible: true);
+              },
+            )
+          : Center(
+              child: ConstrainedBox(
+                constraints: const BoxConstraints(maxWidth: 960),
+                child: RefreshIndicator(
+                  onRefresh: () async {
+                    if (!_loading) await _loadData();
+                  },
+                  child: CustomScrollView(
+                    physics: const AlwaysScrollableScrollPhysics(),
+                    slivers: [
+                      if (!widget.calendarMode)
+                        SliverToBoxAdapter(child: _buildFiltersPanel()),
+                      if (_loading && _keepListVisible && filtered.isNotEmpty)
+                        const SliverToBoxAdapter(
+                          child: LinearProgressIndicator(
+                            semanticsLabel: 'Actualizando actividades',
+                          ),
                         ),
-                        childCount: filtered.length,
-                      ),
-                    ),
+                      if ((_loading && !_keepListVisible) ||
+                          _error != null ||
+                          filtered.isEmpty)
+                        SliverFillRemaining(
+                          hasScrollBody: false,
+                          child: _loading
+                              ? const Center(child: CircularProgressIndicator())
+                              : _error != null
+                              ? _buildErrorState()
+                              : _buildEmptyState(),
+                        )
+                      else
+                        SliverPadding(
+                          padding: const EdgeInsets.fromLTRB(16, 12, 16, 80),
+                          sliver: SliverList(
+                            delegate: SliverChildBuilderDelegate(
+                              (context, index) => IgnorePointer(
+                                ignoring: _loading,
+                                child: _buildActivityCard(filtered[index]),
+                              ),
+                              childCount: filtered.length,
+                            ),
+                          ),
+                        ),
+                    ],
                   ),
-              ],
+                ),
+              ),
             ),
-          ),
-        ),
-      ),
     );
   }
 
@@ -564,51 +713,30 @@ class _ActivitiesScreenState extends State<ActivitiesScreen> {
         children: [
           Row(
             children: [
-              const Icon(Icons.mic_none, size: 18, color: primaryPurple),
-              const SizedBox(width: 8),
               Expanded(
-                child: DropdownButtonHideUnderline(
-                  child: DropdownButton<String?>(
-                    value: _selectedRecordingId,
-                    isExpanded: true,
-                    hint: const Text(
-                      'Todas las notas de voz',
-                      style: TextStyle(
-                        fontSize: 13,
-                        fontWeight: FontWeight.w600,
-                      ),
-                    ),
-                    style: TextStyle(
-                      fontSize: 13,
-                      color: _colors.onSurface,
-                      fontWeight: FontWeight.w600,
-                    ),
-                    items: [
-                      const DropdownMenuItem<String?>(
-                        value: null,
-                        child: Text('Todas las notas de voz'),
-                      ),
-                      if (_selectedRecordingId != null &&
-                          !_recordings.any((rec) => rec.id == _selectedRecordingId))
-                        DropdownMenuItem<String?>(
-                          value: _selectedRecordingId,
-                          child: const Text('Nota seleccionada'),
-                        ),
-                      ..._recordings.map(
-                        (rec) => DropdownMenuItem<String?>(
-                          value: rec.id,
-                          child: Text(
-                            _recordingLabel(rec),
-                            overflow: TextOverflow.ellipsis,
-                          ),
+                child: TextButton(
+                  onPressed: _pickNote,
+                  child: Row(
+                    children: [
+                      const Icon(Icons.notes_rounded, size: 18),
+                      const SizedBox(width: 8),
+                      Expanded(
+                        child: Text(
+                          _selectedNoteLabel ?? 'Todas las notas',
+                          overflow: TextOverflow.ellipsis,
                         ),
                       ),
+                      const Icon(Icons.expand_more_rounded),
                     ],
-                    onChanged: _loading ? null : _onRecordingChanged,
                   ),
                 ),
               ),
-              const SizedBox(width: 8),
+              if (_selectedRecordingId != null)
+                IconButton(
+                  tooltip: 'Quitar filtro de nota',
+                  onPressed: _clearNote,
+                  icon: const Icon(Icons.close_rounded),
+                ),
               PopupMenuButton<String>(
                 tooltip: 'Ordenar por',
                 icon: const Icon(Icons.sort, size: 20),
@@ -695,14 +823,21 @@ class _ActivitiesScreenState extends State<ActivitiesScreen> {
                 _colors.error,
               ),
               _buildFilterChip(
-                'Completados',
+                'Sin fecha',
+                'undated',
+                _selectedStatus == 'undated',
+                (v) => setState(() => _selectedStatus = v),
+                _colors.primary,
+              ),
+              _buildFilterChip(
+                'Completadas',
                 'completed',
                 _selectedStatus == 'completed',
                 (v) => setState(() => _selectedStatus = v),
                 secondaryGreen,
               ),
               _buildFilterChip(
-                'Cancelados',
+                'Canceladas',
                 'cancelled',
                 _selectedStatus == 'cancelled',
                 (v) => setState(() => _selectedStatus = v),
@@ -736,7 +871,9 @@ class _ActivitiesScreenState extends State<ActivitiesScreen> {
         fontWeight: FontWeight.w600,
         fontSize: 11.5,
       ),
-      side: BorderSide(color: isSelected ? activeColor : _colors.outlineVariant),
+      side: BorderSide(
+        color: isSelected ? activeColor : _colors.outlineVariant,
+      ),
       onSelected: (_) => onSelected(value),
     );
   }
@@ -747,7 +884,8 @@ class _ActivitiesScreenState extends State<ActivitiesScreen> {
     final isReminder = normalizedType == 'reminder';
     final isCompleted = item.status == 'completed';
     final isCancelled = item.status == 'cancelled';
-    final isOverdue = _isOverdue(item);
+    final state = item.scheduleStatus(agendaNow());
+    final isOverdue = state == 'overdue';
     Color typeColor;
     IconData typeIcon;
     if (isTask) {
@@ -770,7 +908,7 @@ class _ActivitiesScreenState extends State<ActivitiesScreen> {
 
     return Card(
       margin: const EdgeInsets.only(bottom: 10),
-      elevation: 1,
+      elevation: 0,
       shape: RoundedRectangleBorder(
         borderRadius: BorderRadius.circular(14),
         side: BorderSide(
@@ -817,7 +955,9 @@ class _ActivitiesScreenState extends State<ActivitiesScreen> {
                 child: Column(
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
-                    Row(
+                    Wrap(
+                      spacing: 6,
+                      runSpacing: 4,
                       children: [
                         Container(
                           padding: const EdgeInsets.symmetric(
@@ -828,8 +968,8 @@ class _ActivitiesScreenState extends State<ActivitiesScreen> {
                             color: typeColor.withValues(alpha: 0.1),
                             borderRadius: BorderRadius.circular(6),
                           ),
-                          child: Row(
-                            mainAxisSize: MainAxisSize.min,
+                          child: Wrap(
+                            crossAxisAlignment: WrapCrossAlignment.center,
                             children: [
                               Icon(typeIcon, size: 11, color: typeColor),
                               const SizedBox(width: 4),
@@ -844,7 +984,6 @@ class _ActivitiesScreenState extends State<ActivitiesScreen> {
                             ],
                           ),
                         ),
-                        const Spacer(),
                         if (isTask && prioLabel != null && prioLabel.isNotEmpty)
                           Container(
                             padding: const EdgeInsets.symmetric(
@@ -900,9 +1039,7 @@ class _ActivitiesScreenState extends State<ActivitiesScreen> {
                         item.description!,
                         maxLines: 2,
                         overflow: TextOverflow.ellipsis,
-                        style: const TextStyle(
-                          fontSize: 12.5,
-                        ),
+                        style: const TextStyle(fontSize: 12.5),
                       ),
                     ],
                     const SizedBox(height: 8),
@@ -914,13 +1051,13 @@ class _ActivitiesScreenState extends State<ActivitiesScreen> {
                           _buildMiniTag(
                             Icons.calendar_today_outlined,
                             item.itemDate!,
-                            Colors.indigo.shade700,
+                            _colors.primary,
                           ),
                         if (item.itemTime != null && item.itemTime!.isNotEmpty)
                           _buildMiniTag(
                             Icons.access_time,
                             item.itemTime!,
-                            Colors.blueGrey.shade800,
+                            _colors.onSurfaceVariant,
                           ),
                         if (!isCompleted &&
                             !isCancelled &&
@@ -940,12 +1077,16 @@ class _ActivitiesScreenState extends State<ActivitiesScreen> {
                           ),
                         _buildMiniTag(
                           Icons.info_outline,
-                          _statusLabel(item.status),
+                          isOverdue
+                              ? 'Vencida'
+                              : state == 'undated'
+                              ? 'Sin fecha'
+                              : _statusLabel(item.status),
                           isCompleted
                               ? secondaryGreen
                               : (isCancelled
                                     ? Colors.red
-                                    : Colors.grey.shade700),
+                                    : _colors.onSurfaceVariant),
                         ),
                       ],
                     ),
@@ -998,8 +1139,10 @@ class _ActivitiesScreenState extends State<ActivitiesScreen> {
   }
 
   Widget _buildEmptyState() {
-    final hasFilters = _selectedRecordingId != null ||
-        _selectedType != 'all' || _selectedStatus != 'all';
+    final hasFilters =
+        _selectedRecordingId != null ||
+        _selectedType != 'all' ||
+        _selectedStatus != 'all';
     return Center(
       child: Padding(
         padding: const EdgeInsets.fromLTRB(20, 16, 20, 84),
@@ -1012,7 +1155,9 @@ class _ActivitiesScreenState extends State<ActivitiesScreen> {
                 mainAxisSize: MainAxisSize.min,
                 children: [
                   LightyearEmblem(
-                    icon: hasFilters ? Icons.search_rounded : Icons.rocket_launch_rounded,
+                    icon: hasFilters
+                        ? Icons.search_rounded
+                        : Icons.rocket_launch_rounded,
                   ),
                   const SizedBox(height: 12),
                   Text(
@@ -1035,7 +1180,7 @@ class _ActivitiesScreenState extends State<ActivitiesScreen> {
                           _selectedType = 'all';
                           _selectedStatus = 'all';
                         });
-                        if (_selectedRecordingId != null) _onRecordingChanged(null);
+                        if (_selectedRecordingId != null) _clearNote();
                       },
                       child: const Text('Limpiar filtros'),
                     ),

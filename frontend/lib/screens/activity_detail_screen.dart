@@ -1,5 +1,9 @@
+import '../services/account_cache.dart';
+
 import 'package:flutter/material.dart';
+
 import '../models/activity_item.dart';
+import '../models/activity_schedule.dart';
 import '../services/activities_api_service.dart';
 import '../widgets/activity_edit_dialog.dart';
 import '../widgets/lightyear_orbit.dart';
@@ -19,6 +23,7 @@ class ActivityDetailScreen extends StatefulWidget {
 class _ActivityDetailScreenState extends State<ActivityDetailScreen> {
   final ActivitiesApiService _apiService = ActivitiesApiService();
   late Future<List<ActivityItem>> _futureActivities;
+  late Future<List<ActivityItem>?> _local;
   bool _busy = false;
   TypeNotificationDefaults _typeDefaults = TypeNotificationDefaults();
 
@@ -31,6 +36,7 @@ class _ActivityDetailScreenState extends State<ActivityDetailScreen> {
 
   void _loadData() {
     setState(() {
+      _local = AccountCache().activities();
       _futureActivities = _apiService.getActivities();
     });
   }
@@ -73,7 +79,11 @@ class _ActivityDetailScreenState extends State<ActivityDetailScreen> {
     } catch (e) {
       if (mounted) {
         ScaffoldMessenger.of(context).showSnackBar(
-          const SnackBar(content: Text('No pudimos confirmar el estado. Actualiza el detalle para comprobarlo.')),
+          const SnackBar(
+            content: Text(
+              'No pudimos confirmar el estado. Actualiza el detalle para comprobarlo.',
+            ),
+          ),
         );
       }
     } finally {
@@ -122,7 +132,9 @@ class _ActivityDetailScreenState extends State<ActivityDetailScreen> {
         if (mounted) {
           ScaffoldMessenger.of(context).showSnackBar(
             const SnackBar(
-              content: Text('No pudimos confirmar los cambios. Actualiza el detalle para comprobarlos.'),
+              content: Text(
+                'No pudimos confirmar los cambios. Actualiza el detalle para comprobarlos.',
+              ),
             ),
           );
         }
@@ -160,15 +172,16 @@ class _ActivityDetailScreenState extends State<ActivityDetailScreen> {
       try {
         await _apiService.deleteItem(item);
         if (!mounted) return;
-        ScaffoldMessenger.of(
-          context,
-        ).showSnackBar(const SnackBar(content: Text('Actividad eliminada')));
+        ScaffoldMessenger.of(context)
+            .showSnackBar(const SnackBar(content: Text('Actividad eliminada')));
         Navigator.pop(context);
       } catch (e) {
         if (mounted) {
           ScaffoldMessenger.of(context).showSnackBar(
             const SnackBar(
-              content: Text('No pudimos confirmar que se eliminó. Actualiza el detalle para comprobarlo.'),
+              content: Text(
+                'No pudimos confirmar que se eliminó. Actualiza el detalle para comprobarlo.',
+              ),
             ),
           );
         }
@@ -199,38 +212,6 @@ class _ActivityDetailScreenState extends State<ActivityDetailScreen> {
     _ => 'Sin prioridad',
   };
 
-  bool _isOverdue(ActivityItem item) {
-    final normalizedStatus = item.status?.toLowerCase();
-    if (normalizedStatus == 'completed' || normalizedStatus == 'cancelled') {
-      return false;
-    }
-    if (item.itemDate == null || item.itemDate!.trim().isEmpty) return false;
-
-    try {
-      final dateParts = item.itemDate!.trim().split('-');
-      if (dateParts.length != 3) return false;
-      final year = int.parse(dateParts[0]);
-      final month = int.parse(dateParts[1]);
-      // Evita fallos si la fecha viene con componente ISO de tiempo.
-      final day = int.parse(dateParts[2].split('T').first);
-
-      // Usa 09:00 por defecto cuando no hay hora para mantener coherencia con el detalle y recordatorios.
-      int hour = 9;
-      int minute = 0;
-      if (item.itemTime != null && item.itemTime!.trim().isNotEmpty) {
-        final timeParts = item.itemTime!.trim().split(':');
-        if (timeParts.length >= 2) {
-          hour = int.parse(timeParts[0]);
-          minute = int.parse(timeParts[1]);
-        }
-      }
-
-      return DateTime(year, month, day, hour, minute).isBefore(DateTime.now());
-    } catch (_) {
-      return false;
-    }
-  }
-
   String _dateLabel(String? date) {
     final value = date?.trim() ?? '';
     if (value.isEmpty) return 'Sin fecha';
@@ -243,7 +224,7 @@ class _ActivityDetailScreenState extends State<ActivityDetailScreen> {
     final value = item.itemTime?.trim() ?? '';
     if (value.isEmpty) {
       return item.itemDate?.trim().isNotEmpty == true
-          ? 'Sin hora asignada. Los avisos toman las 09:00 como referencia.'
+          ? 'Vence al terminar el día. Los avisos toman las 09:00 como referencia.'
           : 'Sin hora asignada';
     }
     return RegExp(r'^\d{2}:\d{2}').stringMatch(value) ?? value;
@@ -275,12 +256,18 @@ class _ActivityDetailScreenState extends State<ActivityDetailScreen> {
     final theme = Theme.of(context);
     final colors = theme.colorScheme;
     final status = item.status?.toLowerCase();
-    final overdue = _isOverdue(item);
+    final state = item.scheduleStatus(agendaNow());
+    final overdue = state == 'overdue';
     final mayReopen = status == 'completed' || status == 'cancelled';
     final statusLabel = switch (status) {
       'completed' => 'Completada',
       'cancelled' => 'Cancelada',
-      _ => overdue ? 'Vencida' : 'Pendiente',
+      _ =>
+        overdue
+            ? 'Vencida'
+            : state == 'undated'
+            ? 'Sin fecha'
+            : 'Pendiente',
     };
     final priority = item.priority?.trim() ?? '';
 
@@ -297,7 +284,10 @@ class _ActivityDetailScreenState extends State<ActivityDetailScreen> {
                 child: Column(
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
-                    Text(_typeLabel(item.type), style: theme.textTheme.labelLarge),
+                    Text(
+                      _typeLabel(item.type),
+                      style: theme.textTheme.labelLarge,
+                    ),
                     const SizedBox(height: 4),
                     Text(item.title, style: theme.textTheme.headlineSmall),
                   ],
@@ -330,9 +320,13 @@ class _ActivityDetailScreenState extends State<ActivityDetailScreen> {
             children: [
               FilledButton.icon(
                 onPressed: _busy ? null : () => _toggleStatus(item),
-                icon: Icon(mayReopen ? Icons.undo_rounded : Icons.check_rounded),
+                icon: Icon(
+                  mayReopen ? Icons.undo_rounded : Icons.check_rounded,
+                ),
                 label: Text(
-                  mayReopen ? 'Marcar como pendiente' : 'Marcar como completada',
+                  mayReopen
+                      ? 'Marcar como pendiente'
+                      : 'Marcar como completada',
                 ),
               ),
               OutlinedButton.icon(
@@ -381,9 +375,17 @@ class _ActivityDetailScreenState extends State<ActivityDetailScreen> {
         children: [
           Text('Agenda y avisos', style: theme.textTheme.titleLarge),
           const SizedBox(height: 16),
-          _informationRow(Icons.calendar_today_outlined, 'Fecha', Text(_dateLabel(item.itemDate))),
+          _informationRow(
+            Icons.calendar_today_outlined,
+            'Fecha',
+            Text(_dateLabel(item.itemDate)),
+          ),
           const SizedBox(height: 12),
-          _informationRow(Icons.schedule_outlined, 'Hora', Text(_timeLabel(item))),
+          _informationRow(
+            Icons.schedule_outlined,
+            'Hora',
+            Text(_timeLabel(item)),
+          ),
           const SizedBox(height: 12),
           _informationRow(
             Icons.notifications_outlined,
@@ -448,7 +450,11 @@ class _ActivityDetailScreenState extends State<ActivityDetailScreen> {
             ),
             if (excerpt.isNotEmpty) ...[
               const SizedBox(height: 12),
-              _textSection('Fragmento del dictado', excerpt, icon: Icons.graphic_eq_rounded),
+              _textSection(
+                'Fragmento del dictado',
+                excerpt,
+                icon: Icons.graphic_eq_rounded,
+              ),
             ],
           ],
         );
@@ -461,7 +467,9 @@ class _ActivityDetailScreenState extends State<ActivityDetailScreen> {
                 crossAxisAlignment: CrossAxisAlignment.stretch,
                 children: [
                   if (_busy)
-                    const LinearProgressIndicator(semanticsLabel: 'Aplicando cambios'),
+                    const LinearProgressIndicator(
+                      semanticsLabel: 'Aplicando cambios',
+                    ),
                   _header(item),
                   const SizedBox(height: 12),
                   if (useColumns)
@@ -498,7 +506,9 @@ class _ActivityDetailScreenState extends State<ActivityDetailScreen> {
               mainAxisSize: MainAxisSize.min,
               children: [
                 LightyearEmblem(
-                  icon: canRetry ? Icons.cloud_off_outlined : Icons.search_rounded,
+                  icon: canRetry
+                      ? Icons.cloud_off_outlined
+                      : Icons.search_rounded,
                 ),
                 const SizedBox(height: 8),
                 Text(
@@ -509,7 +519,10 @@ class _ActivityDetailScreenState extends State<ActivityDetailScreen> {
                 ),
                 if (canRetry) ...[
                   const SizedBox(height: 8),
-                  OutlinedButton(onPressed: _loadData, child: const Text('Reintentar')),
+                  OutlinedButton(
+                    onPressed: _loadData,
+                    child: const Text('Reintentar'),
+                  ),
                 ],
               ],
             ),
@@ -522,50 +535,88 @@ class _ActivityDetailScreenState extends State<ActivityDetailScreen> {
   @override
   Widget build(BuildContext context) {
     return FutureBuilder<List<ActivityItem>>(
+      key: ObjectKey(_futureActivities),
       future: _futureActivities,
-      builder: (context, snapshot) {
-        final loading = snapshot.connectionState == ConnectionState.waiting;
-        ActivityItem? match;
-        if (!loading && !snapshot.hasError) {
-          for (final item in snapshot.data ?? const <ActivityItem>[]) {
-            if (item.id == widget.itemId) {
-              match = item;
-              break;
+      builder: (context, snapshot) => FutureBuilder<List<ActivityItem>?>(
+        future: _local,
+        builder: (context, local) {
+          final waiting = snapshot.connectionState == ConnectionState.waiting;
+          final rows = snapshot.data ?? local.data;
+          final loading =
+              rows == null &&
+              (waiting || local.connectionState == ConnectionState.waiting);
+          ActivityItem? match;
+          if (rows != null) {
+            for (final item in rows) {
+              if (item.id == widget.itemId) {
+                match = item;
+                break;
+              }
             }
           }
-        }
-        final item = match;
-        return Scaffold(
-          appBar: AppBar(
-            title: const Text('Detalle de actividad', overflow: TextOverflow.ellipsis),
-            actions: [
-              if (item != null)
-                PopupMenuButton<_DetailAction>(
-                  tooltip: 'Opciones de la actividad',
-                  enabled: !_busy,
-                  onSelected: (action) {
-                    if (action == _DetailAction.delete) {
-                      _delete(item);
-                    } else {
-                      _loadData();
-                    }
-                  },
-                  itemBuilder: (_) => const [
-                    PopupMenuItem(value: _DetailAction.refresh, child: Text('Actualizar detalle')),
-                    PopupMenuItem(value: _DetailAction.delete, child: Text('Eliminar actividad')),
-                  ],
-                ),
-            ],
-          ),
-          body: SafeArea(
-            child: loading
-                ? const Center(child: CircularProgressIndicator(semanticsLabel: 'Cargando actividad'))
-                : item == null
-                    ? _unavailable(canRetry: snapshot.hasError)
-                    : _detail(item),
-          ),
-        );
-      },
+          final item = match;
+          return Scaffold(
+            appBar: AppBar(
+              title: const Text(
+                'Detalle de actividad',
+                overflow: TextOverflow.ellipsis,
+              ),
+              actions: [
+                if (item != null)
+                  PopupMenuButton<_DetailAction>(
+                    tooltip: 'Opciones de la actividad',
+                    enabled: !_busy,
+                    onSelected: (action) {
+                      if (action == _DetailAction.delete) {
+                        _delete(item);
+                      } else {
+                        _loadData();
+                      }
+                    },
+                    itemBuilder: (_) => const [
+                      PopupMenuItem(
+                        value: _DetailAction.refresh,
+                        child: Text('Actualizar detalle'),
+                      ),
+                      PopupMenuItem(
+                        value: _DetailAction.delete,
+                        child: Text('Eliminar actividad'),
+                      ),
+                    ],
+                  ),
+              ],
+            ),
+            body: SafeArea(
+              child: loading || (waiting && item == null)
+                  ? const Center(
+                      child: CircularProgressIndicator(
+                        semanticsLabel: 'Cargando actividad',
+                      ),
+                    )
+                  : item == null
+                  ? _unavailable(canRetry: snapshot.hasError)
+                  : Column(
+                      children: [
+                        if (waiting) const LinearProgressIndicator(),
+                        if (snapshot.hasError)
+                          TextButton(
+                            onPressed: _loadData,
+                            child: const Text(
+                              'Copia local · Reintentar actualización',
+                            ),
+                          ),
+                        Expanded(
+                          child: IgnorePointer(
+                            ignoring: waiting,
+                            child: _detail(item),
+                          ),
+                        ),
+                      ],
+                    ),
+            ),
+          );
+        },
+      ),
     );
   }
 }
