@@ -3,6 +3,9 @@
 
 import logging
 from uuid import uuid4
+from datetime import date, datetime
+from zoneinfo import ZoneInfo
+from services.usage_meter import measured
 from fastapi import APIRouter, Depends, File, Form, HTTPException, UploadFile, status
 from fastapi.concurrency import run_in_threadpool
 from pydantic import ValidationError
@@ -38,6 +41,7 @@ async def analyze_text(
 ) -> AnalysisResponse:
     try:
         result = await run_in_threadpool(
+            measured, _user_id, "analysis",
             analyze_grouped_transcription if request.group_series else analyze_transcription,
             request.text,
             request.reference_date,
@@ -208,3 +212,26 @@ async def create_items_with_audio(
             status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
             detail="No se pudieron guardar el audio y las actividades.",
         ) from exc
+
+@router.get("/usage")
+def usage_summary(
+    month: str | None = None,
+    user_id: str = Depends(get_current_user_id),
+):
+    """Resumen de la cuenta autenticada. Mes local en formato YYYY-MM."""
+    current = datetime.now(ZoneInfo("America/Mexico_City")).date().replace(day=1)
+    try:
+        selected = current if month is None else date.fromisoformat(month + "-01")
+        if selected > current or (month is not None and selected.isoformat()[:7] != month):
+            raise ValueError
+    except ValueError:
+        raise HTTPException(422, "Usa AAAA-MM y elige el mes actual o uno anterior.") from None
+    try:
+        result = supabase.rpc("ly_monthly_usage", {
+            "p_user": str(user_id), "p_month": selected.isoformat(),
+        }).execute().data
+        if not isinstance(result, dict):
+            raise ValueError
+        return result
+    except Exception:
+        raise HTTPException(503, "No pudimos consultar tu consumo. Intenta más tarde.") from None

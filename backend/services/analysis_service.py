@@ -10,6 +10,7 @@ from zoneinfo import ZoneInfo
 
 from dotenv import load_dotenv
 from groq import Groq
+from services.usage_meter import provider_response
 from schemas.analysis import ExtractedItem, SeriesProposal, MAX_SERIES_OCCURRENCES
 
 load_dotenv()
@@ -565,6 +566,7 @@ Incluye todos los campos en cada elemento.
                 temperature=0.0,
                 response_format={"type": "json_object"},
             )
+            provider_response(usage=getattr(completion, "usage", None))
             raw_content = completion.choices[0].message.content or "{}"
             parsed = json.loads(raw_content)
             items_raw = parsed.get("items", [])

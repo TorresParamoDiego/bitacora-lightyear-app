@@ -54,9 +54,7 @@ class AudioRecorderService {
           Platform.isAndroid
               ? const RecordConfig(
                   encoder: AudioEncoder.aacLc,
-                  bitRate: bool.fromEnvironment('LIGHTYEAR_AUDIO_32K')
-                      ? 32000
-                      : 48000,
+                  bitRate: 32000,
                   numChannels: 1,
                 )
               : const RecordConfig(encoder: AudioEncoder.aacLc),

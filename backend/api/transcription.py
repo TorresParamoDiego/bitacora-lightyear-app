@@ -2,6 +2,7 @@
 from fastapi import APIRouter, Depends, File, HTTPException, UploadFile
 from fastapi.concurrency import run_in_threadpool
 
+from services.usage_meter import measured
 from core.deps import get_current_user_id
 from schemas.transcription import TranscriptionResponse
 from services.transcription_service import transcribe_bytes
@@ -17,8 +18,8 @@ async def transcribe_audio(
 ) -> TranscriptionResponse:
     filename = audio.filename or "audio.webm"
     try:
-        content = await audio.read()
-        result = await run_in_threadpool(transcribe_bytes, content, filename)
+        content = await audio.read(25 * 1024 * 1024 + 1)
+        result = await run_in_threadpool(measured, _user_id, "transcription", transcribe_bytes, content, filename)
         return TranscriptionResponse(**result)
     except ValueError as exc:
         message = str(exc)

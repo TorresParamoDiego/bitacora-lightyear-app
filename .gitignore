@@ -601,3 +601,5 @@ supabase/.branches/
 
 frontend/android/app/google-services.json
 app.env
+pruebas/consultar_consumo.sql
+pruebas/validar_consumo.py

@@ -10,6 +10,7 @@ from pathlib import Path
 from typing import Any
 import logging
 import webrtcvad
+from services.usage_meter import provider_response
 from groq import Groq
 import audioop
 import wave
@@ -208,6 +209,8 @@ def transcribe_bytes(content: bytes, filename: str) -> dict[str, Any]:
             raise ValueError("La conversión produjo un archivo vacío.")
 
         # 3. Capa Prompt: Enviar a Groq con contexto para evitar alucinaciones
+        with wave.open(wav_path, "rb") as pcm:
+            audio_ms = round(1000 * pcm.getnframes() / pcm.getframerate())
         with open(wav_path, "rb") as wav_file:
             result = _get_client().audio.transcriptions.create(
                 file=("audio.wav", wav_file),
@@ -218,7 +221,7 @@ def transcribe_bytes(content: bytes, filename: str) -> dict[str, Any]:
                 temperature=0.0,
             )
         
-        logger.info("Texto detectado: %r", result.text)
+        provider_response(audio_ms=audio_ms)
 
         transcript = (result.text or "").strip()
 
