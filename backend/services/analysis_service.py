@@ -10,7 +10,7 @@ from zoneinfo import ZoneInfo
 
 from dotenv import load_dotenv
 from groq import Groq
-from services.usage_meter import provider_response
+from services.usage_meter import provider_response, before_provider
 from schemas.analysis import ExtractedItem, SeriesProposal, MAX_SERIES_OCCURRENCES
 
 load_dotenv()
@@ -554,6 +554,7 @@ Incluye todos los campos en cada elemento.
         "llama-3.1-8b-instant",
     ]
 
+    before_provider()
     for model_name in models_to_try:
         try:
             logger.info("Enviando transcripción a Groq con modelo %s...", model_name)

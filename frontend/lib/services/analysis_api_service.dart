@@ -20,6 +20,11 @@ class AnalysisApiException implements Exception {
   String toString() => message;
 }
 
+class AnalysisLimit extends AnalysisApiException {
+  const AnalysisLimit(super.message, this.storage);
+  final bool storage;
+}
+
 class AnalysisApiService {
   AnalysisApiService({String? baseUrl, http.Client? client})
     : baseUrl = baseUrl ?? ApiConfig.baseUrl,
@@ -78,7 +83,13 @@ class AnalysisApiService {
         );
       }
 
-      final errorBody = _parseError(response.body);
+      final errorBody = _parseError(utf8.decode(response.bodyBytes));
+      if (response.statusCode == 429 && errorBody != null) {
+        throw AnalysisLimit(
+          errorBody,
+          response.headers['x-lightyear-limit'] == 'storage',
+        );
+      }
       throw AnalysisApiException(
         errorBody ?? 'Error al analizar (${response.statusCode}).',
       );
@@ -183,10 +194,18 @@ class AnalysisApiService {
         throw const AnalysisApiException('Respuesta de guardado inválida.');
       }
 
-      final errorBody = _parseError(response.body);
+      final errorBody = _parseError(utf8.decode(response.bodyBytes));
+      if (response.statusCode == 429 && errorBody != null) {
+        throw AnalysisLimit(
+          errorBody,
+          response.headers['x-lightyear-limit'] == 'storage',
+        );
+      }
       throw AnalysisApiException(
         errorBody ?? 'Error al guardar elementos (${response.statusCode}).',
       );
+    } on AnalysisApiException {
+      rethrow;
     } catch (error) {
       throw AnalysisApiException('Error al guardar elementos: $error');
     }

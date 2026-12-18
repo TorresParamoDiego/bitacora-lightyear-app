@@ -3,11 +3,56 @@ from contextvars import ContextVar
 from datetime import datetime, timezone
 import logging
 from uuid import uuid4
+from fastapi import HTTPException
 
 from services.supabase_client import supabase
 
 _current = ContextVar("lightyear_usage", default=None)
 logger = logging.getLogger("uvicorn.error")
+
+
+MESSAGES = {
+    "storage": "Esta grabación supera el espacio disponible. Puedes liberar espacio desde Historial.",
+    "analysis": "Agotaste los análisis de IA de este mes. Puedes guardar la nota o crear actividades manualmente.",
+    "transcription": "Esta grabación supera los minutos disponibles del mes. Puedes guardar el audio o escribir tu nota.",
+}
+
+
+def reserve(user, operation, kind, amount):
+    try:
+        result = supabase.rpc("ly_reserve", {
+            "p_user": str(user), "p_id": operation, "p_kind": kind, "p_amount": amount
+        }).execute().data
+        status = result["status"]
+        if status == "off":
+            return None
+        if status == "ok":
+            return result["start"]
+        if status == "limit":
+            raise HTTPException(429, MESSAGES[kind], headers={"X-Lightyear-Limit": kind})
+        if status == "busy":
+            raise HTTPException(429, "Hay otra operación en curso. Espera un momento y vuelve a intentarlo.")
+    except HTTPException:
+        raise
+    except Exception as exc:
+        logger.warning("No se pudo verificar cuota | %s | %s", kind, type(exc).__name__)
+    raise HTTPException(503, "No pudimos consultar tu plan. Intenta nuevamente en unos momentos.")
+
+
+def before_provider(amount=1):
+    row = _current.get()
+    if row is None:
+        raise RuntimeError("Se requiere una operación medida")
+    start = reserve(row["user_id"], row["id"], row["kind"], amount)
+    if start:
+        row["started_at"] = start
+
+
+def release_upload(user, operation):
+    try:
+        supabase.rpc("ly_release_upload", {"p_user": str(user), "p_id": operation}).execute()
+    except Exception:
+        logger.warning("La reserva de carga quedará pendiente hasta su vencimiento")
 
 
 def provider_response(*, audio_ms=0, usage=None):

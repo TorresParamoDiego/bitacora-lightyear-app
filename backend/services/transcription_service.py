@@ -10,7 +10,7 @@ from pathlib import Path
 from typing import Any
 import logging
 import webrtcvad
-from services.usage_meter import provider_response
+from services.usage_meter import provider_response, before_provider
 from groq import Groq
 import audioop
 import wave
@@ -211,6 +211,7 @@ def transcribe_bytes(content: bytes, filename: str) -> dict[str, Any]:
         # 3. Capa Prompt: Enviar a Groq con contexto para evitar alucinaciones
         with wave.open(wav_path, "rb") as pcm:
             audio_ms = round(1000 * pcm.getnframes() / pcm.getframerate())
+        before_provider(max(1, audio_ms))
         with open(wav_path, "rb") as wav_file:
             result = _get_client().audio.transcriptions.create(
                 file=("audio.wav", wav_file),

@@ -47,6 +47,8 @@ async def analyze_text(
             request.reference_date,
         )
         return AnalysisResponse(**result)
+    except HTTPException:
+        raise
     except Exception as exc:
         logger.exception("Error al analizar transcripción: %s", exc)
         raise HTTPException(

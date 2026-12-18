@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+
 import 'lightyear_orbit.dart';
 import '../models/extracted_item.dart';
 import '../models/activity_series.dart';
@@ -36,6 +37,7 @@ class _TranscriptionPanelState extends State<TranscriptionPanel> {
     _textController.dispose();
     super.dispose();
   }
+
   Future<void> _transcribe() async {
     if (_loading) return;
     setState(() {
@@ -49,10 +51,14 @@ class _TranscriptionPanelState extends State<TranscriptionPanel> {
         _result = result;
         if (result.completada) _textController.text = result.transcripcion;
       });
-      if (result.completada) widget.onTranscriptReady?.call(result.transcripcion);
+      if (result.completada)
+        widget.onTranscriptReady?.call(result.transcripcion);
     } catch (e) {
       debugPrint('Transcripción: ${e.runtimeType}');
-      if (mounted) setState(() => _error = 'No pudimos transcribir la nota. Puedes reintentar o guardar solo el audio.');
+      if (mounted)
+        setState(
+          () => _error = e is TranscriptionLimit ? e.message : 'No pudimos transcribir la nota. Puedes reintentar o guardar solo el audio.',
+        );
     } finally {
       if (mounted) setState(() => _loading = false);
     }
@@ -125,8 +131,15 @@ class _TranscriptionPanelState extends State<TranscriptionPanel> {
               )
             else ...[
               Text(
-                _error ?? (_result == null ? 'Preparando la transcripción…' : _result!.estado == 'sin_voz' ? 'No distinguimos palabras. Puedes conservar el audio.' : 'No pudimos obtener el texto de la nota.'),
-                style: TextStyle(color: _error == null ? colors.onSurface : colors.error),
+                _error ??
+                    (_result == null
+                        ? 'Preparando la transcripción…'
+                        : _result!.estado == 'sin_voz'
+                        ? 'No distinguimos palabras. Puedes conservar el audio.'
+                        : 'No pudimos obtener el texto de la nota.'),
+                style: TextStyle(
+                  color: _error == null ? colors.onSurface : colors.error,
+                ),
               ),
               if (_error != null || _result != null)
                 TextButton.icon(
@@ -143,7 +156,8 @@ class _TranscriptionPanelState extends State<TranscriptionPanel> {
 
   Widget _buildActions() {
     final theme = Theme.of(context);
-    final canAnalyze = !_loading && _error == null && _result?.completada == true;
+    final canAnalyze =
+        !_loading && _error == null && _result?.completada == true;
     return Card(
       margin: EdgeInsets.zero,
       child: Padding(
@@ -166,7 +180,9 @@ class _TranscriptionPanelState extends State<TranscriptionPanel> {
                         child: CircularProgressIndicator(strokeWidth: 2),
                       )
                     : const Icon(Icons.auto_awesome),
-                label: Text(_isAnalyzing ? 'Analizando…' : 'Analizar actividades'),
+                label: Text(
+                  _isAnalyzing ? 'Analizando…' : 'Analizar actividades',
+                ),
               ),
             ],
             const SizedBox(height: 8),
@@ -196,7 +212,10 @@ class _TranscriptionPanelState extends State<TranscriptionPanel> {
     final transcript = _textController.text.trim();
     if (_isAnalyzing) return;
     if (transcript.isEmpty) {
-      setState(() => _analysisError = 'Escribe lo que quieres recordar o guarda solo el audio.');
+      setState(
+        () => _analysisError =
+            'Escribe lo que quieres recordar o guarda solo el audio.',
+      );
       return;
     }
 
@@ -209,10 +228,17 @@ class _TranscriptionPanelState extends State<TranscriptionPanel> {
     try {
       final result = await analysisService.analyzeTranscription(transcript);
       if (mounted) {
-        _openReview(result.items, series: result.series, transcript: transcript);
+        _openReview(
+          result.items,
+          series: result.series,
+          transcript: transcript,
+        );
       }
     } catch (e) {
-      if (mounted) setState(() => _analysisError = 'No pudimos buscar actividades. Puedes volver a intentarlo o guardar la nota de voz.');
+      if (mounted)
+        setState(
+          () => _analysisError = e is AnalysisLimit ? e.message : 'No pudimos buscar actividades. Puedes volver a intentarlo o guardar la nota de voz.',
+        );
     } finally {
       analysisService.close();
       if (mounted) setState(() => _isAnalyzing = false);

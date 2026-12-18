@@ -21,6 +21,8 @@ async def transcribe_audio(
         content = await audio.read(25 * 1024 * 1024 + 1)
         result = await run_in_threadpool(measured, _user_id, "transcription", transcribe_bytes, content, filename)
         return TranscriptionResponse(**result)
+    except HTTPException:
+        raise
     except ValueError as exc:
         message = str(exc)
         status = 413 if "25 MB" in message else 400

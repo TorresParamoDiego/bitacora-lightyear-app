@@ -8,6 +8,7 @@ from fastapi import HTTPException, UploadFile, status
 from fastapi.concurrency import run_in_threadpool
 
 from services.supabase_client import supabase
+from services.usage_meter import reserve, release_upload
 
 logger = logging.getLogger("uvicorn.error")
 
@@ -44,6 +45,7 @@ async def save_audio(
             )
 
         audio_id = str(uuid4())
+        held = await run_in_threadpool(reserve, user_id, audio_id, "storage", len(content))
 
         try:
             # 1. Subir al bucket en un hilo secundario (no bloqueante)
@@ -81,13 +83,15 @@ async def save_audio(
                 )
                 raise db_exc
 
-        except HTTPException:
-            raise
         except Exception as exc:
+            if held:
+                await run_in_threadpool(release_upload, user_id, audio_id)
+            if isinstance(exc, HTTPException):
+                raise
             logger.exception("Error en la integración con Supabase Storage/DB: %s", exc)
             raise HTTPException(
                 status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
-                detail=f"No se pudo guardar el audio en Supabase: {str(exc)}",
+                detail="No pudimos guardar el audio. Vuelve a intentarlo.",
             ) from exc
 
         return {

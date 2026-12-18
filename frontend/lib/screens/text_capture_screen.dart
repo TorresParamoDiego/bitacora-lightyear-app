@@ -32,7 +32,8 @@ class _TextCaptureScreenState extends State<TextCaptureScreen> {
     FocusScope.of(context).unfocus();
     Navigator.of(context).push<void>(
       MaterialPageRoute(
-        builder: (_) => AnalysisReviewScreen(initialItems: const [], writtenNote: text),
+        builder: (_) =>
+            AnalysisReviewScreen(initialItems: const [], writtenNote: text),
       ),
     );
   }
@@ -58,10 +59,10 @@ class _TextCaptureScreenState extends State<TextCaptureScreen> {
           ),
         ),
       );
-    } catch (_) {
+    } catch (e) {
       if (!mounted) return;
       setState(() {
-        _error = 'No pudimos analizar tu texto. Sigue aquí para que puedas volver a intentarlo.';
+        _error = e is AnalysisLimit ? e.message : 'No pudimos analizar tu texto. Sigue aquí para que puedas volver a intentarlo.';
       });
     } finally {
       if (mounted) setState(() => _analyzing = false);
@@ -73,7 +74,10 @@ class _TextCaptureScreenState extends State<TextCaptureScreen> {
     final theme = Theme.of(context);
     return Scaffold(
       appBar: AppBar(
-        title: const Text('Escribir o pegar texto', overflow: TextOverflow.ellipsis),
+        title: const Text(
+          'Escribir o pegar texto',
+          overflow: TextOverflow.ellipsis,
+        ),
       ),
       body: SafeArea(
         child: SingleChildScrollView(
@@ -132,17 +136,23 @@ class _TextCaptureScreenState extends State<TextCaptureScreen> {
                               if (text.runes.length > 50000)
                                 Text(
                                   'Acorta el texto a 50,000 caracteres para continuar.',
-                                  style: TextStyle(color: theme.colorScheme.error),
+                                  style: TextStyle(
+                                    color: theme.colorScheme.error,
+                                  ),
                                 ),
                               FilledButton.icon(
                                 onPressed: enabled ? _analyze : null,
                                 icon: _analyzing
                                     ? const SizedBox.square(
                                         dimension: 16,
-                                        child: CircularProgressIndicator(strokeWidth: 2),
+                                        child: CircularProgressIndicator(
+                                          strokeWidth: 2,
+                                        ),
                                       )
                                     : const Icon(Icons.auto_awesome_outlined),
-                                label: Text(_analyzing ? 'Analizando…' : 'Analizar texto'),
+                                label: Text(
+                                  _analyzing ? 'Analizando…' : 'Analizar texto',
+                                ),
                               ),
                               const SizedBox(height: 8),
                               OutlinedButton.icon(
