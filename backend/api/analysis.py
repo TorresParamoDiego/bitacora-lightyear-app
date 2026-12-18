@@ -235,3 +235,17 @@ def usage_summary(
         return result
     except Exception:
         raise HTTPException(503, "No pudimos consultar tu consumo. Intenta más tarde.") from None
+
+
+@router.get("/plan")
+def account_plan(user_id: str = Depends(get_current_user_id)):
+    """Plan vigente y consumo actual de la sesión. Sin cambios de suscripción."""
+    try:
+        result = supabase.rpc("ly_account_plan", {"p_user": str(user_id)}).execute().data
+        if not isinstance(result, dict) or not result.get("codigo"):
+            raise ValueError
+        return result
+    except Exception:
+        raise HTTPException(
+            503, "No pudimos consultar tu plan. Intenta más tarde."
+        ) from None

@@ -7,6 +7,7 @@ import '../services/auth_service.dart';
 import '../services/notification_schedule_service.dart';
 import '../widgets/lightyear_orbit.dart';
 import 'login_screen.dart';
+import 'usage_screen.dart';
 
 class UserProfileScreen extends StatefulWidget {
   const UserProfileScreen({super.key});
@@ -364,6 +365,32 @@ class _UserProfileScreenState extends State<UserProfileScreen> {
                       style: theme.textTheme.bodyMedium,
                     ),
                 ]),
+                const SizedBox(height: 16),
+                Card(
+                  margin: EdgeInsets.zero,
+                  clipBehavior: Clip.antiAlias,
+                  child: ListTile(
+                    contentPadding: const EdgeInsets.symmetric(
+                      horizontal: 16,
+                      vertical: 8,
+                    ),
+                    leading: CircleAvatar(
+                      backgroundColor: theme.colorScheme.primaryContainer,
+                      foregroundColor: theme.colorScheme.onPrimaryContainer,
+                      child: const Icon(Icons.rocket_launch_rounded),
+                    ),
+                    title: const Text('Mi consumo'),
+                    subtitle: const Text(
+                      'Audio, análisis con IA y almacenamiento por mes',
+                    ),
+                    trailing: const Icon(Icons.chevron_right_rounded),
+                    onTap: () => Navigator.of(context).push<void>(
+                      MaterialPageRoute<void>(
+                        builder: (_) => const UsageScreen(),
+                      ),
+                    ),
+                  ),
+                ),
                 const SizedBox(height: 16),
                 _settingsCard([
                   Text('Avisos habituales', style: theme.textTheme.titleLarge),
