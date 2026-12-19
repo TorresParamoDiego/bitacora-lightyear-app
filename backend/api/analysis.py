@@ -85,7 +85,7 @@ async def create_items(
             confirmed_items,
             user_id,
             request.recording_id,
-            simulate_error=request.simulate_error,
+            simulate_error=False,
             custom_offsets_by_index=offsets,
         )
         return SaveItemsResponse(
@@ -96,10 +96,10 @@ async def create_items(
     except HTTPException:
         raise
     except RuntimeError as exc:
-        logger.warning("Error controlado al guardar elementos: %s", exc)
+        logger.warning("Fallo al guardar elementos (%s)", type(exc).__name__)
         raise HTTPException(
             status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
-            detail=str(exc),
+            detail="No se pudieron guardar los elementos confirmados.",
         ) from exc
     except Exception as exc:
         logger.exception("Error al guardar elementos: %s", exc)
@@ -137,7 +137,7 @@ def create_items_with_text(
             items,
             user_id,
             note_id,
-            simulate_error=request.simulate_error,
+            simulate_error=False,
             custom_offsets_by_index=offsets,
         )
     except Exception as exc:
@@ -188,7 +188,7 @@ async def create_items_with_audio(
                 confirmed_items,
                 user_id,
                 audio_data["id"],
-                simulate_error=request.simulate_error,
+                simulate_error=False,
                 custom_offsets_by_index=offsets,
             )
         except Exception:

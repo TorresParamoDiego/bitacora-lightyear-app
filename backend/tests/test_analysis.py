@@ -15,7 +15,7 @@ from services.item_storage_service import save_items, list_items
 client = TestClient(app)
 
 
-def test_standardized_json_structure():
+def test_standardized_json_structure(signed_in):
     """Regla 15 y Estructura: La respuesta debe tener siempre un objeto raíz con 'items' y todos los 7 campos."""
     res = client.post("/api/analysis", json={"text": "Comprar materiales mañana a las 10:00", "reference_date": "2026-10-13"})
     assert res.status_code == 200
@@ -192,7 +192,7 @@ def test_time_extraction():
     assert res2["items"][0]["time"] == "16:00"
 
 
-def test_save_and_retrieve_items_api():
+def test_save_and_retrieve_items_api(signed_in, offline_db):
     """Prueba del flujo de guardado de elementos confirmados a través del backend."""
     item1 = ExtractedItem(
         type="task",
@@ -230,7 +230,7 @@ def test_save_and_retrieve_items_api():
     assert "Cumpleaños de Laura" in titles
 
 
-def test_storage_simulation_error():
+def test_storage_simulation_error(signed_in, monkeypatch):
     """Verificar que provocar un error de almacenamiento muestre el mensaje correspondiente con código 500."""
     item = ExtractedItem(
         type="task",
@@ -240,12 +240,17 @@ def test_storage_simulation_error():
         date="2026-10-15",
         status="pending",
     )
-    save_payload = {"items": [item.model_dump()], "simulate_error": True}
+    from api import analysis
+    def fail(*args, **kwargs):
+        raise RuntimeError("detalle interno privado")
+    monkeypatch.setattr(analysis, "save_items", fail)
+    save_payload = {"items": [item.model_dump()]}
     res = client.post("/api/items", json=save_payload)
     assert res.status_code == 500
     data = res.json()
     assert "detail" in data
-    assert "Error forzado de almacenamiento" in data["detail"]
+    assert "detalle interno privado" not in data["detail"]
+    assert "guardar" in data["detail"]
 
 
 

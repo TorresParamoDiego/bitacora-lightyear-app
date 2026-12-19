@@ -11,10 +11,8 @@ from fastapi import APIRouter, Depends, HTTPException
 from pydantic import BaseModel, Field
 
 from core.deps import get_current_user_id
-from schemas.analysis import ExtractedItem
 from services.item_storage_service import (
     list_items,
-    save_items,
     sync_item_notification_schedules,
 )
 from services.supabase_client import supabase
@@ -24,12 +22,6 @@ logger = logging.getLogger("uvicorn.error")
 
 DATE_RE = re.compile(r"^\d{4}-\d{2}-\d{2}$")
 TIME_RE = re.compile(r"^([01]\d|2[0-3]):([0-5]\d)(?::[0-5]\d)?$")
-
-
-class ItemCreateBatch(BaseModel):
-    items: list[ExtractedItem] = Field(min_length=1)
-    recording_id: str | None = None
-    custom_offsets_by_index: dict[int, list[int]] | None = None
 
 
 class ItemUpdate(BaseModel):
@@ -99,32 +91,7 @@ def get_user_activities(
         ) from exc
 
 
-@router.post("")
-def create_user_activities(
-    body: ItemCreateBatch,
-    user_id: str = Depends(get_current_user_id),
-) -> dict[str, Any]:
-    try:
-        saved_count, created_items = save_items(
-            items=body.items,
-            user_id=user_id,
-            recording_id=body.recording_id,
-            custom_offsets_by_index=body.custom_offsets_by_index,
-        )
-        return {
-            "message": "Actividades creadas correctamente",
-            "saved_count": saved_count,
-            "items": created_items,
-        }
-    except HTTPException:
-        raise
-    except Exception as exc:
-        logger.exception("Error al crear actividades")
-        raise HTTPException(
-            status_code=500, detail="No se pudieron crear las actividades."
-        ) from exc
-
-
+# POST /api/items se registra en api.analysis y admite series.
 _Result = TypeVar("_Result")
 
 

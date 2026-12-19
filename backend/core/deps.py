@@ -105,7 +105,7 @@ def _verify_session(token: str, route: str) -> str:
     try:
         response = (
             supabase.table("users")
-            .select("id")
+            .select("id,is_active")
             .eq("auth_user_id", user_response.user.id)
             .limit(1)
             .execute()
@@ -125,4 +125,9 @@ def _verify_session(token: str, route: str) -> str:
             detail="La sesión no tiene un perfil asociado.",
         )
 
-    return response.data[0]["id"]
+    profile = response.data[0]
+    if profile.get("is_active") is False:
+        raise HTTPException(status_code=403, detail="La cuenta está inactiva.")
+    if profile.get("is_active") is not True or not profile.get("id"):
+        raise HTTPException(status_code=503, detail="No se pudo validar el perfil.")
+    return profile["id"]

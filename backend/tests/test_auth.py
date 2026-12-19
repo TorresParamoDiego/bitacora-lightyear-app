@@ -1,4 +1,5 @@
 import warnings
+from types import SimpleNamespace
 
 from supabase_auth.errors import AuthApiError
 from fastapi.testclient import TestClient
@@ -29,7 +30,7 @@ def test_register_maps_supabase_invalid_email_to_validation_error(monkeypatch):
             code="email_address_invalid",
         )
 
-    monkeypatch.setattr(auth_api.supabase.auth, "sign_up", reject_email)
+    monkeypatch.setattr(auth_api, "create_supabase_client", lambda: SimpleNamespace(auth=SimpleNamespace(sign_up=reject_email)))
 
     response = client.post(
         "/api/auth/register",

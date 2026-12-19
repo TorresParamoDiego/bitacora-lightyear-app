@@ -1,7 +1,7 @@
 """Registro de cuentas mediante Supabase Auth."""
 import logging
 from fastapi import APIRouter, HTTPException
-from pydantic import BaseModel, EmailStr, Field
+from pydantic import BaseModel, EmailStr, Field, field_validator
 from supabase_auth.errors import AuthApiError
 from services.supabase_client import create_supabase_client
 
@@ -12,6 +12,12 @@ class RegisterRequest(BaseModel):
     email: EmailStr
     password: str = Field(min_length=8, max_length=128)
     full_name: str = Field(min_length=2, max_length=100)
+
+    @field_validator("full_name", mode="before")
+    @classmethod
+    def trim_name(cls, value):
+        return value.strip() if isinstance(value, str) else value
+
 
 @router.post("/register", status_code=201)
 def register(body: RegisterRequest):
@@ -37,5 +43,5 @@ def register(body: RegisterRequest):
             ) from exc
         if "already" in message or "registered" in message or "exists" in message or "duplicate" in message:
             raise HTTPException(status_code=409, detail="El correo electrónico ya está en uso.")
-        logger.exception("Error en el registro de cuenta")
+        logger.warning("Error en registro (%s)", type(exc).__name__)
         raise HTTPException(status_code=400, detail="No fue posible registrar la cuenta. Verifica los datos e inténtalo nuevamente.")

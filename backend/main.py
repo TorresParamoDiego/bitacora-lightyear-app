@@ -6,6 +6,9 @@ load_dotenv()
 
 from fastapi import FastAPI, HTTPException
 from fastapi.middleware.cors import CORSMiddleware
+from fastapi.exceptions import RequestValidationError
+from fastapi.exception_handlers import request_validation_exception_handler
+from fastapi.responses import JSONResponse
 from api import items, auth
 
 from api.voice import router as voice_router
@@ -21,6 +24,17 @@ app = FastAPI(
     version="0.1.0",
     description="API para gestionar notas de voz.",
 )
+
+@app.exception_handler(RequestValidationError)
+async def validation_error(request, exc):
+    # No devolver al cliente los valores enviados en el registro.
+    if request.scope.get("route") and request.scope["route"].endpoint is auth.register:
+        return JSONResponse(status_code=422, content={"detail": [
+            {k: error[k] for k in ("loc", "type", "msg") if k in error}
+            for error in exc.errors()
+        ]})
+    return await request_validation_exception_handler(request, exc)
+
 
 app.add_middleware(
     CORSMiddleware,
